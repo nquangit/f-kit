@@ -1,0 +1,67 @@
+{
+  "name": "@cinna/frida-kit",
+  "version": "0.1.0",
+  "description": "Reusable Frida 17+ TypeScript library and agent scaffold.",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "bin": {
+    "frida-new-project": "./bin/frida-new-project.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./core": {
+      "types": "./lib/core/index.d.ts",
+      "import": "./lib/core/index.js"
+    },
+    "./android": {
+      "types": "./lib/android/index.d.ts",
+      "import": "./lib/android/index.js"
+    },
+    "./flutter": {
+      "types": "./lib/flutter/index.d.ts",
+      "import": "./lib/flutter/index.js"
+    },
+    "./native": {
+      "types": "./lib/native/index.d.ts",
+      "import": "./lib/native/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "src",
+    "agent",
+    "bin",
+    "examples",
+    "docs",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:lib": "tsc -p tsconfig.lib.json",
+    "build:agent": "node scripts/build-agent.mjs release",
+    "build:agent:debug": "node scripts/build-agent.mjs debug",
+    "prewatch": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\"",
+    "watch": "frida-compile agent/index.ts -o dist/agent.js -w"
+  },
+  "keywords": [
+    "frida",
+    "typescript",
+    "android",
+    "instrumentation",
+    "reverse-engineering"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "frida-java-bridge": "^7.0.13"
+  },
+  "devDependencies": {
+    "@types/frida-gum": "^19.0.2",
+    "frida-compile": "^19.0.5",
+    "typescript": "^5.9.3"
+  }
+}

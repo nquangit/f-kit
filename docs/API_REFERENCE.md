@@ -1,0 +1,476 @@
+# API Reference
+
+This reference covers the package exports and the current agent-local module.
+
+## Entry Points
+
+- `@cinna/frida-kit`: exports core, Android, Flutter, and native helpers.
+- `@cinna/frida-kit/core`: exports only core helpers.
+- `@cinna/frida-kit/android`: exports Android Java helpers.
+- `@cinna/frida-kit/flutter`: exports Flutter helpers.
+- `@cinna/frida-kit/native`: exports native module, memory, and hook helpers.
+
+## Core: Agent Runner
+
+### `runAgent(config?: AgentConfig, modules?: AgentModule[]): AgentContext`
+
+Initializes logger config, creates shared state, registers default RPC exports, runs enabled modules, and returns the agent context.
+
+Default RPC exports:
+
+- `ping()`
+- `getState()`
+- `setLogLevel(level)`
+- `unload()`
+
+### `AgentConfig`
+
+```ts
+interface AgentConfig {
+  name?: string;
+  logLevel?: LogLevelName;
+  mirrorLogsToHost?: boolean;
+  runtime?: Record<string, unknown>;
+}
+```
+
+`mirrorLogsToHost` mirrors structured log events through `send()`. Keep it `false` for console-only logging.
+
+### `AgentModule`
+
+```ts
+interface AgentModule {
+  name: string;
+  enabled?: boolean;
+  setup(context: AgentContext): void | AgentTeardown;
+}
+```
+
+Return a teardown function when the module installs hooks/listeners that should be detached by RPC `unload()`.
+
+### `AgentContext`
+
+```ts
+interface AgentContext {
+  config: Required<AgentConfig>;
+  logger: Logger;
+  state: RpcState;
+  addTeardown(teardown: AgentTeardown): void;
+  getState(): JsonValue;
+  setState(key: string, value: unknown): void;
+}
+```
+
+Use `context.logger` inside modules so each module gets a namespace like `<agent-name>:<module-name>`.
+
+### `AgentTeardown`
+
+```ts
+type AgentTeardown = () => void;
+```
+
+## Core: Config
+
+### `defaultAgentConfig`
+
+Default resolved agent settings:
+
+- `name`: `cinna-frida-kit`
+- `logLevel`: `info`
+- `mirrorLogsToHost`: `false`
+- `runtime`: `{}`
+
+### `resolveAgentConfig(config?: AgentConfig): Required<AgentConfig>`
+
+Merges caller config with defaults and merges nested `runtime` values.
+
+### `getRuntimeInfo(): RuntimeInfo`
+
+Returns Frida runtime info:
+
+```ts
+interface RuntimeInfo {
+  arch: string;
+  platform: string;
+  pointerSize: number;
+  codeSigningPolicy: string;
+  pageSize: number;
+}
+```
+
+## Core: Logger
+
+### `LogLevel`
+
+Enum values:
+
+- `LogLevel.Trace`
+- `LogLevel.Debug`
+- `LogLevel.Info`
+- `LogLevel.Warn`
+- `LogLevel.Error`
+
+### `LogLevelName`
+
+String union: `"trace" | "debug" | "info" | "warn" | "error"`.
+
+### `configureLogger(options: LoggerOptions): Required<LoggerOptions>`
+
+Updates global logger options and returns the resolved options.
+
+```ts
+configureLogger({
+  level: "debug",
+  includeTimestamp: true,
+  includeConsole: true,
+  color: true,
+  mirrorToHost: false
+});
+```
+
+### `getLoggerOptions(): Required<LoggerOptions>`
+
+Returns a copy of the current logger options.
+
+### `createLogger(namespace: string): Logger`
+
+Creates a namespace logger with methods:
+
+- `trace(message, ...metadata)`
+- `debug(message, ...metadata)`
+- `info(message, ...metadata)`
+- `warn(message, ...metadata)`
+- `error(message, ...metadata)`
+
+Console output uses ANSI colors. Log level colors are fixed, and namespace colors are deterministic per namespace.
+
+### `LoggerOptions`
+
+```ts
+interface LoggerOptions {
+  level?: LogLevelName;
+  mirrorToHost?: boolean;
+  includeTimestamp?: boolean;
+  includeConsole?: boolean;
+  color?: boolean;
+}
+```
+
+### `LogEvent`
+
+Structured event shape used when `mirrorToHost` is enabled:
+
+```ts
+interface LogEvent {
+  type: "log";
+  timestamp: string | null;
+  namespace: string;
+  level: LogLevelName;
+  message: string;
+  metadata: JsonValue[];
+}
+```
+
+## Core: Colors
+
+### `colorize(text, color, enabled?, styles?): string`
+
+Applies an ANSI 8-color foreground and optional styles.
+
+```ts
+colorize("ok", "green", true, ["bold"]);
+```
+
+### `colorize256(text, color, enabled?, styles?): string`
+
+Applies an ANSI 256-color foreground.
+
+```ts
+colorize256("namespace", { code: 117 }, true, ["bold"]);
+```
+
+### `styleText(text, styles, enabled?): string`
+
+Applies styles without changing foreground color.
+
+```ts
+styleText("metadata", ["dim"], true);
+```
+
+### `ansiReset`
+
+ANSI reset sequence.
+
+### `AnsiColor`, `Ansi256Color`, `AnsiStyle`
+
+Types used by the color helpers.
+
+## Core: RPC
+
+### `createRpcState(name, values?): RpcState`
+
+Creates state with `name`, `startedAt`, and caller values.
+
+### `registerRpcExports(extraExports?, state?): RpcExportMap`
+
+Sets `rpc.exports` to default exports plus caller exports. Caller exports override default exports with the same name.
+
+Default exports:
+
+- `ping()`
+- `getState()`
+- `setLogLevel(level)`
+
+### `RpcHandler`
+
+```ts
+type RpcHandler = (...args: unknown[]) => unknown;
+```
+
+### `RpcExportMap`
+
+```ts
+type RpcExportMap = Record<string, RpcHandler>;
+```
+
+### `RpcState`
+
+```ts
+interface RpcState {
+  name: string;
+  startedAt: string;
+  values: Record<string, unknown>;
+}
+```
+
+## Core: Serialization
+
+### `serializeValue(value, depth?): JsonValue`
+
+Safely converts values into JSON-compatible data. Handles primitives, arrays, objects, `Error`, `NativePointer`-like values, `ArrayBuffer`, typed arrays, functions, and deep objects.
+
+### `serializeError(error): JsonValue`
+
+Alias helper for serializing thrown values and `Error` objects.
+
+### `JsonPrimitive`, `JsonValue`
+
+JSON-compatible type aliases used by logs and RPC state.
+
+## Core: Guards
+
+### `safeCall(label, action, logger?): T | null`
+
+Runs an action and returns `null` on error. Logs the serialized error when a logger is provided.
+
+### `requireValue(value, message): T`
+
+Returns the value if present, otherwise throws `Error(message)`.
+
+### `isFridaRuntimeAvailable(): boolean`
+
+Checks whether Frida globals like `Process`, `Interceptor`, and `Module` exist.
+
+## Android
+
+### `withJava(fn, options?): void`
+
+Runs `fn` inside `Java.perform()` when Java is available. If `options.now` is true and `Java.performNow` exists, it uses `Java.performNow()`.
+
+```ts
+withJava(() => {
+  // Java.use(...) is safe here.
+});
+```
+
+### `useJavaClass(className, logger?): T | null`
+
+Wraps `Java.use(className)` with logging and error handling.
+
+### `hookJavaMethod(options): boolean`
+
+Hooks a Java method and returns whether the hook was installed.
+
+```ts
+hookJavaMethod({
+  className: "com.example.Target",
+  methodName: "check",
+  overload: ["java.lang.String"],
+  implementation(value) {
+    return false;
+  }
+});
+```
+
+### `WithJavaOptions`
+
+```ts
+interface WithJavaOptions {
+  logger?: Logger;
+  now?: boolean;
+}
+```
+
+### `HookJavaMethodOptions`
+
+```ts
+interface HookJavaMethodOptions {
+  className: string;
+  methodName: string;
+  overload?: string[];
+  implementation: JavaMethodImplementation;
+  logger?: Logger;
+}
+```
+
+### `JavaClassWrapper`
+
+Loose wrapper type for dynamic Java classes.
+
+### `JavaMethodImplementation`
+
+```ts
+type JavaMethodImplementation = (this: unknown, ...args: unknown[]) => unknown;
+```
+
+## Flutter
+
+### `startFlutterBurp(options): InvocationListener[]`
+
+Tracks `getaddrinfo()` for selected hosts and rewrites matching native `connect()` calls to a Burp listener.
+
+```ts
+const listeners = startFlutterBurp({
+  burpHost: "127.0.0.1",
+  burpPort: 8080,
+  targets: [{ host: "example.com", port: 443 }]
+});
+```
+
+Return value is the installed `connect` and `getaddrinfo` listeners. Detach them in teardown when needed.
+
+### `FlutterBurpOptions`
+
+```ts
+interface FlutterBurpOptions {
+  burpHost: string;
+  burpPort: number;
+  targets: FlutterBurpTarget[];
+  logger?: Logger;
+}
+```
+
+### `FlutterBurpTarget`
+
+```ts
+interface FlutterBurpTarget {
+  host: string;
+  port?: number;
+}
+```
+
+`port` is metadata for logs/config; the redirect currently matches resolved IP.
+
+### `InterceptHost`
+
+Tracks target host metadata and resolved IPs.
+
+Methods:
+
+- `addResolvedIp(resolvedIp): boolean`
+- `hasResolvedIp(resolvedIp): boolean`
+
+## Native
+
+### `findModule(name, logger?): Module | null`
+
+Finds a loaded module with `Process.getModuleByName()`. Logs and returns `null` when missing.
+
+### `findExport(moduleName, exportName, logger?): NativePointer | null`
+
+Finds an export in a named module, or globally when `moduleName` is `null`.
+
+### `attachExport(moduleName, exportName, callbacks, options?): InvocationListener | null`
+
+Finds an export and attaches an interceptor.
+
+```ts
+attachExport(null, "open", {
+  onEnter(args) {
+    console.log(args[0].readUtf8String());
+  }
+});
+```
+
+When `options.required` is true, missing exports or attach errors throw.
+
+### `AttachExportOptions`
+
+```ts
+interface AttachExportOptions {
+  logger?: Logger;
+  required?: boolean;
+}
+```
+
+### `safeReadUtf8(address, length?, logger?): string | null`
+
+Safely reads a UTF-8 string from a pointer.
+
+### `safeHexdump(address, length, options?, logger?): string | null`
+
+Safely calls Frida `hexdump()` and returns `null` on invalid pointers or read errors.
+
+### `SafeHexdumpOptions`
+
+```ts
+interface SafeHexdumpOptions {
+  ansi?: boolean;
+  header?: boolean;
+  offset?: number;
+}
+```
+
+## Current Agent Module: Bypass SSL
+
+This module lives under `agent/modules/bypass-ssl.ts`. It is part of the current agent, not a public package export.
+
+### `createBypassSslModule(config): AgentModule`
+
+Creates an agent module that:
+
+- optionally installs Flutter Burp native redirect hooks
+- optionally hooks a Java detector method and returns a new configured Java object
+- detaches native listeners during teardown
+
+### `BypassSslConfig`
+
+```ts
+interface BypassSslConfig {
+  enabled: boolean;
+  flutterBurp?: FlutterBurpBypassConfig;
+  securityDetector?: SecurityDetectorBypassConfig;
+}
+```
+
+### `FlutterBurpBypassConfig`
+
+```ts
+interface FlutterBurpBypassConfig {
+  enabled: boolean;
+  burpHost: string;
+  burpPort: number;
+  targets: FlutterBurpTarget[];
+}
+```
+
+### `SecurityDetectorBypassConfig`
+
+```ts
+interface SecurityDetectorBypassConfig {
+  enabled: boolean;
+  className: string;
+  methodName: string;
+  returnClassName: string;
+}
+```

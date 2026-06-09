@@ -1,0 +1,65 @@
+# Cinna Frida Kit
+
+Reusable Frida 17+ TypeScript helpers plus a ready-to-bundle agent scaffold.
+
+This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@cinna/frida-kit`, then import only the helpers you need.
+
+## Quick Start
+
+```powershell
+npm install
+npm run typecheck
+npm run build:lib
+npm run build:agent
+npm run build:agent:debug
+```
+
+Outputs:
+
+- `lib/`: reusable package JS and `.d.ts` files.
+- `dist/agent.js`: compressed current agent bundle.
+- `dist/agent.debug.js`: debug bundle with source-map data.
+
+Load the current agent:
+
+```powershell
+frida -U -f <package.name> -l dist/agent.js
+```
+
+## Documentation
+
+- [Implementation Guide](docs/IMPLEMENTATION_GUIDE.md): build this project, store/use `lib/`, and import it in another Frida TypeScript project.
+- [API Reference](docs/API_REFERENCE.md): every public helper, type, and current agent module.
+- [Extending Guide](docs/EXTENDING.md): how to add future core, Android, Flutter, native, and agent functions cleanly.
+- [Project Initializer](docs/PROJECT_INITIALIZER.md): scaffold a new Frida TypeScript project from this kit.
+
+## Initialize A New Project
+
+Run directly from this repository:
+
+```powershell
+node .\bin\frida-new-project.mjs D:\Work\new-frida-agent --name new-frida-agent
+```
+
+Or register the command globally for local development:
+
+```powershell
+npm link
+frida-new-project D:\Work\new-frida-agent --install
+```
+
+## Import Examples
+
+```ts
+import { createLogger, runAgent, type AgentModule } from "@cinna/frida-kit";
+import { withJava } from "@cinna/frida-kit/android";
+import { startFlutterBurp } from "@cinna/frida-kit/flutter";
+import { attachExport } from "@cinna/frida-kit/native";
+```
+
+## Notes
+
+- This is TypeScript, not old JavaScript-style Frida scripts.
+- Android bridge usage is explicit through `frida-java-bridge`, matching Frida 17+.
+- Logging is console-only by default and uses ANSI colors.
+- Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.

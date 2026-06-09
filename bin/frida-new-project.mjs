@@ -1,0 +1,623 @@
+#!/usr/bin/env node
+import { existsSync } from "node:fs";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile
+} from "node:fs/promises";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const options = parseArgs(process.argv.slice(2));
+if (options.help) {
+  printHelp();
+  process.exit(0);
+}
+
+const targetDir = path.resolve(process.cwd(), options.targetDir ?? ".");
+const projectName = options.name ?? sanitizePackageName(path.basename(targetDir) || "frida-agent");
+const kitPath = path.resolve(options.kitPath ?? packageRoot);
+const created = [];
+const updated = [];
+const skipped = [];
+
+await mkdir(targetDir, { recursive: true });
+
+await writeProjectPackageJson(targetDir, projectName, kitPath, options);
+await writeTextFile(path.join(targetDir, "tsconfig.json"), renderTsconfig(), options.force);
+await writeGitignore(path.join(targetDir, ".gitignore"), options.force);
+await writeTextFile(path.join(targetDir, "README.md"), renderReadme(projectName), options.force);
+await writeTextFile(path.join(targetDir, "agent", "config.ts"), renderAgentConfig(projectName), options.force);
+await writeTextFile(path.join(targetDir, "agent", "index.ts"), renderAgentIndex(), options.force);
+await writeTextFile(path.join(targetDir, "scripts", "build-agent.mjs"), renderBuildAgentScript(), options.force);
+await writeTextFile(path.join(targetDir, "examples", "android-method-hook.ts"), renderAndroidExample(), options.force);
+await writeTextFile(path.join(targetDir, "examples", "flutter-burp.ts"), renderFlutterExample(), options.force);
+await writeTextFile(path.join(targetDir, "docs", "PROJECT_SETUP.md"), renderProjectSetup(projectName, kitPath), options.force);
+await copyDocs(targetDir, options.force);
+
+if (options.install) {
+  runNpmInstall(targetDir);
+}
+
+printSummary(targetDir, projectName, kitPath, options);
+
+function parseArgs(args) {
+  const parsed = {
+    targetDir: null,
+    name: null,
+    force: false,
+    install: false,
+    help: false,
+    link: "file",
+    kitPath: null
+  };
+
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+
+    if (arg === "--help" || arg === "-h") {
+      parsed.help = true;
+    } else if (arg === "--force") {
+      parsed.force = true;
+    } else if (arg === "--install") {
+      parsed.install = true;
+    } else if (arg === "--no-install") {
+      parsed.install = false;
+    } else if (arg === "--name") {
+      parsed.name = sanitizePackageName(requireArg(args, ++index, "--name"));
+    } else if (arg.startsWith("--name=")) {
+      parsed.name = sanitizePackageName(arg.slice("--name=".length));
+    } else if (arg === "--link") {
+      parsed.link = parseLinkMode(requireArg(args, ++index, "--link"));
+    } else if (arg.startsWith("--link=")) {
+      parsed.link = parseLinkMode(arg.slice("--link=".length));
+    } else if (arg === "--kit-path") {
+      parsed.kitPath = requireArg(args, ++index, "--kit-path");
+    } else if (arg.startsWith("--kit-path=")) {
+      parsed.kitPath = arg.slice("--kit-path=".length);
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown option: ${arg}`);
+    } else if (parsed.targetDir === null) {
+      parsed.targetDir = arg;
+    } else {
+      throw new Error(`Unexpected argument: ${arg}`);
+    }
+  }
+
+  return parsed;
+}
+
+function requireArg(args, index, optionName) {
+  const value = args[index];
+  if (value === undefined || value.startsWith("-")) {
+    throw new Error(`${optionName} requires a value`);
+  }
+  return value;
+}
+
+function parseLinkMode(value) {
+  if (value !== "file" && value !== "none") {
+    throw new Error("--link must be either file or none");
+  }
+  return value;
+}
+
+async function writeProjectPackageJson(projectDir, name, kitRoot, initOptions) {
+  const packageJsonPath = path.join(projectDir, "package.json");
+  const generated = createPackageJson(name, kitRoot, initOptions.link);
+
+  if (!existsSync(packageJsonPath) || initOptions.force) {
+    await writeTextFile(packageJsonPath, `${JSON.stringify(generated, null, 2)}\n`, true);
+    return;
+  }
+
+  const existing = JSON.parse(await readFile(packageJsonPath, "utf8"));
+  const merged = {
+    ...existing,
+    type: existing.type ?? generated.type,
+    private: existing.private ?? generated.private,
+    scripts: {
+      ...generated.scripts,
+      ...existing.scripts
+    },
+    devDependencies: {
+      ...generated.devDependencies,
+      ...existing.devDependencies
+    }
+  };
+
+  await writeFile(packageJsonPath, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+  updated.push(relativeToTarget(packageJsonPath));
+}
+
+function createPackageJson(name, kitRoot, linkMode) {
+  const devDependencies = {
+    "@types/frida-gum": "^19.0.2",
+    frida: "^17.11.0",
+    "frida-compile": "^19.0.5",
+    "frida-java-bridge": "^7.0.13",
+    typescript: "^5.9.3"
+  };
+
+  if (linkMode === "file") {
+    devDependencies["@cinna/frida-kit"] = `file:${toPosixPath(kitRoot)}`;
+  }
+
+  return {
+    name,
+    version: "0.1.0",
+    private: true,
+    type: "module",
+    scripts: {
+      typecheck: "tsc -p tsconfig.json --noEmit",
+      "build:agent": "node scripts/build-agent.mjs release",
+      "build:agent:debug": "node scripts/build-agent.mjs debug",
+      watch: "frida-compile agent/index.ts -o dist/agent.js -w"
+    },
+    devDependencies
+  };
+}
+
+async function writeTextFile(filePath, content, force) {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const existedBefore = existsSync(filePath);
+
+  if (existedBefore && !force) {
+    skipped.push(relativeToTarget(filePath));
+    return;
+  }
+
+  await writeFile(filePath, content, "utf8");
+  if (existedBefore) {
+    updated.push(relativeToTarget(filePath));
+  } else {
+    created.push(relativeToTarget(filePath));
+  }
+}
+
+async function writeGitignore(filePath, force) {
+  const wantedLines = [
+    "node_modules/",
+    "dist/",
+    "lib/",
+    "*.log",
+    "*.tmp",
+    ".DS_Store",
+    "Thumbs.db"
+  ];
+
+  if (!existsSync(filePath) || force) {
+    await writeTextFile(filePath, `${wantedLines.join("\n")}\n`, true);
+    return;
+  }
+
+  const current = await readFile(filePath, "utf8");
+  const missing = wantedLines.filter(line => !current.split(/\r?\n/).includes(line));
+  if (missing.length === 0) {
+    skipped.push(relativeToTarget(filePath));
+    return;
+  }
+
+  const suffix = current.endsWith("\n") ? "" : "\n";
+  await writeFile(filePath, `${current}${suffix}${missing.join("\n")}\n`, "utf8");
+  updated.push(relativeToTarget(filePath));
+}
+
+async function copyDocs(projectDir, force) {
+  const sourceDocs = path.join(packageRoot, "docs");
+  const targetDocs = path.join(projectDir, "docs");
+  if (!existsSync(sourceDocs)) {
+    return;
+  }
+
+  await mkdir(targetDocs, { recursive: true });
+  const entries = await readdir(sourceDocs);
+  for (const entry of entries) {
+    const source = path.join(sourceDocs, entry);
+    const sourceStat = await stat(source);
+    if (!sourceStat.isFile() || !entry.endsWith(".md")) {
+      continue;
+    }
+
+    const target = path.join(targetDocs, entry);
+    const existedBefore = existsSync(target);
+    if (existedBefore && !force) {
+      skipped.push(relativeToTarget(target));
+      continue;
+    }
+
+    await copyFile(source, target);
+    if (existedBefore) {
+      updated.push(relativeToTarget(target));
+    } else {
+      created.push(relativeToTarget(target));
+    }
+  }
+}
+
+function runNpmInstall(projectDir) {
+  const result = process.platform === "win32"
+    ? spawnSync("cmd.exe", ["/d", "/s", "/c", "npm install"], {
+        cwd: projectDir,
+        stdio: "inherit",
+        shell: false,
+        env: process.env
+      })
+    : spawnSync("npm", ["install"], {
+        cwd: projectDir,
+        stdio: "inherit",
+        shell: false,
+        env: process.env
+      });
+
+  if (result.error !== undefined) {
+    throw new Error(`npm install failed: ${result.error.message}`);
+  }
+
+  if (result.status !== 0) {
+    throw new Error(`npm install failed with exit code ${result.status ?? "unknown"}`);
+  }
+}
+
+function renderTsconfig() {
+  return `${JSON.stringify({
+    compilerOptions: {
+      target: "ES2022",
+      lib: ["ES2022"],
+      module: "Node16",
+      moduleResolution: "Node16",
+      strict: true,
+      noEmit: true,
+      types: ["frida-gum"],
+      skipLibCheck: true,
+      esModuleInterop: true,
+      forceConsistentCasingInFileNames: true,
+      isolatedModules: true
+    },
+    include: ["agent/**/*.ts", "examples/**/*.ts"],
+    exclude: ["node_modules", "dist", "lib"]
+  }, null, 2)}\n`;
+}
+
+function renderReadme(name) {
+  return `# ${name}
+
+Frida 17+ TypeScript project initialized by \`@cinna/frida-kit\`.
+
+## Build
+
+\`\`\`powershell
+npm install
+npm run typecheck
+npm run build:agent
+npm run build:agent:debug
+\`\`\`
+
+## Load
+
+\`\`\`powershell
+frida -U -f <package.name> -l dist/agent.js
+\`\`\`
+
+## Files
+
+- \`agent/config.ts\`: project config and target values.
+- \`agent/index.ts\`: default agent modules.
+- \`scripts/build-agent.mjs\`: release/debug bundler using Frida Compiler.
+- \`docs/PROJECT_SETUP.md\`: project-specific setup notes.
+- \`docs/API_REFERENCE.md\`: \`@cinna/frida-kit\` API reference.
+- \`docs/EXTENDING.md\`: guide for adding future helpers.
+- \`docs/IMPLEMENTATION_GUIDE.md\`: upstream library implementation guide.
+`;
+}
+
+function renderAgentConfig(name) {
+  return `import {
+  LogLevel,
+  type AgentConfig,
+  type FlutterBurpTarget
+} from "@cinna/frida-kit";
+
+export interface FlutterBurpProjectConfig {
+  enabled: boolean;
+  burpHost: string;
+  burpPort: number;
+  targets: FlutterBurpTarget[];
+}
+
+export interface ProjectConfig {
+  agent: AgentConfig;
+  flutterBurp: FlutterBurpProjectConfig;
+}
+
+export const projectConfig: ProjectConfig = {
+  agent: {
+    name: "${name}-agent",
+    logLevel: LogLevel.Debug,
+    mirrorLogsToHost: false,
+    runtime: {
+      project: "${name}"
+    }
+  },
+  flutterBurp: {
+    enabled: false,
+    burpHost: "127.0.0.1",
+    burpPort: 8080,
+    targets: [
+      { host: "example.com", port: 443 }
+    ]
+  }
+};
+`;
+}
+
+function renderAgentIndex() {
+  return `import Java from "frida-java-bridge";
+import {
+  getRuntimeInfo,
+  runAgent,
+  startFlutterBurp,
+  withJava,
+  type AgentContext,
+  type AgentModule
+} from "@cinna/frida-kit";
+import { projectConfig } from "./config.js";
+
+const runtimeModule: AgentModule = {
+  name: "runtime-info",
+  setup(context: AgentContext) {
+    context.setState("fridaRuntime", getRuntimeInfo());
+    context.logger.info("runtime captured", getRuntimeInfo());
+  }
+};
+
+const androidModule: AgentModule = {
+  name: "android-java",
+  setup(context: AgentContext) {
+    context.setState("javaAvailable", Java.available);
+
+    if (!Java.available) {
+      context.logger.info("Java VM not available; Android helpers remain idle");
+      return;
+    }
+
+    withJava(() => {
+      context.logger.info("Java VM ready", {
+        available: Java.available,
+        androidVersion: Java.androidVersion
+      });
+    }, { logger: context.logger });
+  }
+};
+
+const flutterBurpModule: AgentModule = {
+  name: "flutter-burp",
+  enabled: projectConfig.flutterBurp.enabled,
+  setup(context: AgentContext) {
+    const listeners = startFlutterBurp({
+      burpHost: projectConfig.flutterBurp.burpHost,
+      burpPort: projectConfig.flutterBurp.burpPort,
+      targets: projectConfig.flutterBurp.targets,
+      logger: context.logger
+    });
+
+    return () => {
+      for (const listener of listeners) {
+        listener.detach();
+      }
+      context.logger.info("Flutter Burp listeners detached", { count: listeners.length });
+    };
+  }
+};
+
+runAgent(projectConfig.agent, [
+  runtimeModule,
+  androidModule,
+  flutterBurpModule
+]);
+`;
+}
+
+function renderBuildAgentScript() {
+  return `import frida from "frida";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
+
+const mode = process.argv[2] ?? "release";
+const debug = mode === "debug";
+const output = debug ? "dist/agent.debug.js" : "dist/agent.js";
+
+const compiler = new frida.Compiler();
+
+compiler.diagnostics.connect(diagnostics => {
+  for (const diagnostic of diagnostics) {
+    const location = diagnostic.file === undefined
+      ? ""
+      : \`\${diagnostic.file.path}:\${diagnostic.file.line + 1n}:\${diagnostic.file.character + 1n} \`;
+    console.log(\`\${location}\${diagnostic.category} TS\${diagnostic.code}: \${diagnostic.text}\`);
+  }
+});
+
+const bundle = await compiler.build("agent/index.ts", {
+  projectRoot: process.cwd(),
+  outputFormat: "unescaped",
+  bundleFormat: "esm",
+  typeCheck: "full",
+  sourceMaps: debug ? frida.SourceMaps.Included : frida.SourceMaps.Omitted,
+  compression: debug ? frida.JsCompression.None : frida.JsCompression.Terser
+});
+
+await mkdir(path.dirname(output), { recursive: true });
+await writeFile(output, bundle, "utf8");
+console.log(\`Wrote \${output} (\${bundle.length} bytes)\`);
+`;
+}
+
+function renderAndroidExample() {
+  return `import { hookJavaMethod, withJava } from "@cinna/frida-kit/android";
+
+export function installAndroidMethodHookExample(): void {
+  withJava(() => {
+    hookJavaMethod({
+      className: "com.example.Target",
+      methodName: "methodName",
+      implementation() {
+        return undefined;
+      }
+    });
+  });
+}
+`;
+}
+
+function renderFlutterExample() {
+  return `import { startFlutterBurp } from "@cinna/frida-kit/flutter";
+
+export function installFlutterBurpExample(): InvocationListener[] {
+  return startFlutterBurp({
+    burpHost: "127.0.0.1",
+    burpPort: 8080,
+    targets: [
+      { host: "example.com", port: 443 }
+    ]
+  });
+}
+`;
+}
+
+function renderProjectSetup(name, kitRoot) {
+  return `# ${name} Project Setup
+
+This project was initialized by \`frida-new-project\`.
+
+## Build
+
+\`\`\`powershell
+npm install
+npm run typecheck
+npm run build:agent
+npm run build:agent:debug
+\`\`\`
+
+## Load
+
+\`\`\`powershell
+frida -U -f <package.name> -l dist/agent.js
+\`\`\`
+
+## Library Link
+
+The generated \`package.json\` links \`@cinna/frida-kit\` from:
+
+\`\`\`text
+${kitRoot}
+\`\`\`
+
+If the library source changes, rebuild it before rebuilding this project:
+
+\`\`\`powershell
+cd ${kitRoot}
+npm run build:lib
+cd -
+npm run build:agent
+\`\`\`
+
+## Configure
+
+Edit \`agent/config.ts\` for target-specific values. The Flutter Burp module is disabled by default:
+
+\`\`\`ts
+flutterBurp: {
+  enabled: false,
+  burpHost: "127.0.0.1",
+  burpPort: 8080,
+  targets: [{ host: "example.com", port: 443 }]
+}
+\`\`\`
+`;
+}
+
+function sanitizePackageName(rawName) {
+  const trimmed = rawName.trim();
+  if (trimmed.startsWith("@") && trimmed.includes("/")) {
+    const [scope, name] = trimmed.split("/", 2);
+    return `${sanitizeSegment(scope, true)}/${sanitizeSegment(name, false)}`;
+  }
+  return sanitizeSegment(trimmed, false);
+}
+
+function sanitizeSegment(value, scoped) {
+  const prefix = scoped ? "@" : "";
+  const withoutScope = scoped ? value.replace(/^@/, "") : value;
+  const sanitized = withoutScope
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[._-]+|[._-]+$/g, "");
+  return `${prefix}${sanitized || "frida-agent"}`;
+}
+
+function toPosixPath(filePath) {
+  return path.resolve(filePath).replace(/\\/g, "/");
+}
+
+function relativeToTarget(filePath) {
+  return path.relative(targetDir, filePath).replace(/\\/g, "/");
+}
+
+function printSummary(projectDir, name, kitRoot, initOptions) {
+  console.log("\nfrida-new-project");
+  console.log("Credit: nquangit");
+  console.log(`Initialized ${name}`);
+  console.log(`Project: ${projectDir}`);
+  if (initOptions.link === "file") {
+    console.log(`Linked @cinna/frida-kit: file:${toPosixPath(kitRoot)}`);
+  }
+
+  printList("Created", created);
+  printList("Updated", updated);
+  printList("Kept", skipped);
+
+  if (!initOptions.install) {
+    console.log("\nNext commands:");
+    console.log(`  cd ${projectDir}`);
+    console.log("  npm install");
+    console.log("  npm run typecheck");
+    console.log("  npm run build:agent");
+  }
+}
+
+function printList(label, values) {
+  if (values.length === 0) {
+    return;
+  }
+  console.log(`\n${label}:`);
+  for (const value of values) {
+    console.log(`  ${value}`);
+  }
+}
+
+function printHelp() {
+  console.log(`frida-new-project\nCredit: nquangit\n\nUsage: frida-new-project [project-dir] [options]
+
+Options:
+  --name <name>       Package/project name. Defaults to target directory name.
+  --force             Overwrite generated files instead of keeping existing files.
+  --install           Run npm install after files are generated.
+  --no-install        Do not run npm install. This is the default.
+  --link <mode>       Dependency link mode: file or none. Default: file.
+  --kit-path <path>   Override path used for the @cinna/frida-kit file link.
+  -h, --help          Show this help.
+
+Examples:
+  frida-new-project D:\\Work\\mobile-agent --name mobile-agent
+  frida-new-project . --install
+  frida-new-project D:\\Work\\agent --force --kit-path D:\\Me\\PEN\\Mobile\\frida_base
+`);
+}
