@@ -112,7 +112,7 @@ import {
   runAgent,
   type AgentModule
 } from "@cinna/frida-kit";
-import { withJava } from "@cinna/frida-kit/android";
+import { Java, withJava } from "@cinna/frida-kit/android";
 import { startFlutterBurp } from "@cinna/frida-kit/flutter";
 
 const logger = createLogger("other-project");
@@ -170,7 +170,7 @@ Use the smallest import path that matches the helper:
 
 ```ts
 import { createLogger, runAgent } from "@cinna/frida-kit";
-import { withJava, hookJavaMethod } from "@cinna/frida-kit/android";
+import { Java, withJava, hookJavaMethod } from "@cinna/frida-kit/android";
 import { startFlutterBurp } from "@cinna/frida-kit/flutter";
 import { attachExport, safeReadUtf8 } from "@cinna/frida-kit/native";
 ```
@@ -190,3 +190,4 @@ npm run build:agent
 ```
 
 Then load `dist/agent.js`.
+

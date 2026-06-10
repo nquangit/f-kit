@@ -1,5 +1,5 @@
-import Java from "frida-java-bridge";
 import {
+  Java,
   startFlutterBurp,
   withJava,
   type AgentModule,
@@ -95,3 +95,4 @@ function installSecurityDetectorBypass(
     });
   }, { logger });
 }
+

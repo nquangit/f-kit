@@ -28,7 +28,7 @@ node .\bin\frida-new-project.mjs D:\Work\my-agent --name my-agent
 ## What It Creates
 
 - `package.json` with build scripts and a local `file:` link to `@cinna/frida-kit`
-- direct Frida TypeScript dependencies, including `frida-java-bridge`
+- direct Frida TypeScript build dependencies; Java bridge access comes through `@cinna/frida-kit` to avoid duplicate bridge instances
 - `tsconfig.json`
 - `.gitignore`
 - `agent/config.ts`
@@ -117,3 +117,4 @@ npm run build:lib
 ```
 
 Then rebuild the generated project.
+

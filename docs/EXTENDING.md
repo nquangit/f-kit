@@ -45,7 +45,7 @@ export function myCoreHelper(options: MyCoreOptions = {}): void {
 ## Add An Android Helper
 
 1. Create the helper under `src/android/`.
-2. Use `frida-java-bridge` explicitly.
+2. In library source, import `frida-java-bridge` explicitly. In consumer projects, import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers.
 3. Use `withJava()` for class access unless the caller is already inside `Java.perform()`.
 4. Export it from `src/android/index.ts`.
 5. Document it under the Android section.
@@ -204,8 +204,10 @@ When adding a function:
 ## Common Mistakes To Avoid
 
 - Hard-coding target package names, hostnames, IPs, ports, or class names in `src/`.
-- Importing Java helpers without `frida-java-bridge`.
+- In library source, calling Java APIs without importing `frida-java-bridge`; in consumer projects, importing `Java` directly from `frida-java-bridge` while also using kit helpers.
 - Returning nothing from hook installers that need cleanup.
 - Calling `console.log()` directly instead of using the logger.
 - Adding a new file but forgetting to export it from the local `index.ts`.
 - Building only `dist/agent.js` and forgetting to rebuild `lib/` before another project imports the package.
+
+

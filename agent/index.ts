@@ -1,5 +1,5 @@
-import Java from "frida-java-bridge";
 import {
+  Java,
   runAgent,
   type AgentModule,
   type AgentContext,
@@ -41,3 +41,5 @@ runAgent(agentConfig, [
   androidModule,
   createBypassSslModule(bypassSslConfig)
 ]);
+
+

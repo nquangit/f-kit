@@ -2,6 +2,8 @@ import Java from "frida-java-bridge";
 import { createLogger, type Logger } from "../core/logger.js";
 import { serializeError } from "../core/serialization.js";
 
+export { Java };
+
 export type JavaClassWrapper = Record<string, unknown>;
 export type JavaMethodImplementation = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -110,3 +112,6 @@ export function hookJavaMethod(options: HookJavaMethodOptions): boolean {
     return false;
   }
 }
+
+
+

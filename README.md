@@ -51,7 +51,7 @@ frida-new-project D:\Work\new-frida-agent --install
 ## Import Examples
 
 ```ts
-import { createLogger, runAgent, type AgentModule } from "@cinna/frida-kit";
+import { Java, createLogger, runAgent, type AgentModule } from "@cinna/frida-kit";
 import { withJava } from "@cinna/frida-kit/android";
 import { startFlutterBurp } from "@cinna/frida-kit/flutter";
 import { attachExport } from "@cinna/frida-kit/native";
@@ -60,6 +60,10 @@ import { attachExport } from "@cinna/frida-kit/native";
 ## Notes
 
 - This is TypeScript, not old JavaScript-style Frida scripts.
-- Android bridge usage is explicit through `frida-java-bridge`, matching Frida 17+.
-- Logging is console-only by default and uses ANSI colors.
+- Android bridge usage is explicit, but consumer projects should import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers, so `withJava()` and `Java.use()` share one bridge instance.
+- Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value detail blocks.
 - Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.
+
+
+
+

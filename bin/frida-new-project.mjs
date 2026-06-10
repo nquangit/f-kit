@@ -141,7 +141,6 @@ function createPackageJson(name, kitRoot, linkMode) {
     "@types/frida-gum": "^19.0.2",
     frida: "^17.11.0",
     "frida-compile": "^19.0.5",
-    "frida-java-bridge": "^7.0.13",
     typescript: "^5.9.3"
   };
 
@@ -358,8 +357,8 @@ export const projectConfig: ProjectConfig = {
 }
 
 function renderAgentIndex() {
-  return `import Java from "frida-java-bridge";
-import {
+  return `import {
+  Java,
   getRuntimeInfo,
   runAgent,
   startFlutterBurp,
@@ -512,6 +511,10 @@ npm run build:agent:debug
 frida -U -f <package.name> -l dist/agent.js
 \`\`\`
 
+## Android Bridge Imports
+
+When using kit helpers like \`withJava()\`, import \`Java\` from \`@cinna/frida-kit\` or \`@cinna/frida-kit/android\`. Avoid importing \`Java\` directly from \`frida-java-bridge\` in generated project modules, because that can create a second bridge instance whose class loader is not initialized.
+
 ## Library Link
 
 The generated \`package.json\` links \`@cinna/frida-kit\` from:
@@ -621,3 +624,8 @@ Examples:
   frida-new-project D:\\Work\\agent --force --kit-path D:\\Me\\PEN\\Mobile\\frida_base
 `);
 }
+
+
+
+
+

@@ -114,6 +114,10 @@ Enum values:
 
 String union: `"trace" | "debug" | "info" | "warn" | "error"`.
 
+### `LogMetadataFormat`
+
+String union: `"pretty" | "json"`. `"pretty"` renders nested key/value detail blocks and small tables for arrays of flat objects. `"json"` renders the original compact JSON metadata array.
+
 ### `configureLogger(options: LoggerOptions): Required<LoggerOptions>`
 
 Updates global logger options and returns the resolved options.
@@ -124,6 +128,7 @@ configureLogger({
   includeTimestamp: true,
   includeConsole: true,
   color: true,
+  metadataFormat: "pretty",
   mirrorToHost: false
 });
 ```
@@ -142,7 +147,7 @@ Creates a namespace logger with methods:
 - `warn(message, ...metadata)`
 - `error(message, ...metadata)`
 
-Console output uses ANSI colors. Log level colors are fixed, and namespace colors are deterministic per namespace.
+Console output uses ANSI colors for the timestamp, level, namespace, and message. Metadata defaults to a readable indented detail block rendered dim so it stays easy to scan. Set `metadataFormat: "json"` to restore compact JSON metadata output, or set `color: false` for fully plain text.
 
 ### `LoggerOptions`
 
@@ -153,6 +158,7 @@ interface LoggerOptions {
   includeTimestamp?: boolean;
   includeConsole?: boolean;
   color?: boolean;
+  metadataFormat?: LogMetadataFormat;
 }
 ```
 
@@ -272,6 +278,14 @@ Returns the value if present, otherwise throws `Error(message)`.
 Checks whether Frida globals like `Process`, `Interceptor`, and `Module` exist.
 
 ## Android
+
+### `Java`
+
+Named export of the `frida-java-bridge` instance used by the kit's Android helpers. Consumer projects should import this value when using `withJava()` so `Java.perform()` and `Java.use()` share the same bridge instance.
+
+```ts
+import { Java, withJava } from "@cinna/frida-kit/android";
+```
 
 ### `withJava(fn, options?): void`
 
@@ -474,3 +488,8 @@ interface SecurityDetectorBypassConfig {
   returnClassName: string;
 }
 ```
+
+
+
+
+
