@@ -29,6 +29,10 @@
     "./native": {
       "types": "./lib/native/index.d.ts",
       "import": "./lib/native/index.js"
+    },
+    "./analyze": {
+      "types": "./lib/analyze/index.d.ts",
+      "import": "./lib/analyze/index.js"
     }
   },
   "files": [

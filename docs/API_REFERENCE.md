@@ -9,6 +9,7 @@ This reference covers the package exports and the current agent-local module.
 - `@cinna/frida-kit/android`: exports Android Java helpers.
 - `@cinna/frida-kit/flutter`: exports Flutter helpers.
 - `@cinna/frida-kit/native`: exports native module, memory, and hook helpers.
+- `@cinna/frida-kit/analyze`: exports passive analysis and observe-only detection hook modules.
 
 ## Core: Agent Runner
 
@@ -147,7 +148,7 @@ Creates a namespace logger with methods:
 - `warn(message, ...metadata)`
 - `error(message, ...metadata)`
 
-Console output uses ANSI colors for the timestamp, level, namespace, and message. Metadata defaults to a readable indented detail block rendered dim so it stays easy to scan. Set `metadataFormat: "json"` to restore compact JSON metadata output, or set `color: false` for fully plain text.
+Console output uses ANSI colors for the timestamp, level, namespace, and message. Metadata defaults to a readable indented block rendered dim so it stays easy to scan. Set `metadataFormat: "json"` to restore compact JSON metadata output, or set `color: false` for fully plain text.
 
 ### `LoggerOptions`
 
@@ -276,6 +277,50 @@ Returns the value if present, otherwise throws `Error(message)`.
 ### `isFridaRuntimeAvailable(): boolean`
 
 Checks whether Frida globals like `Process`, `Interceptor`, and `Module` exist.
+
+## Analyze
+
+### `createPassiveAnalysisModule(config?): AgentModule`
+
+Creates a passive module that logs app/runtime analysis without changing behavior. Default generated projects enable it.
+
+Default output includes process/runtime details, Android package metadata when Java is available, loaded native modules, thread entrypoints, technology indicators, and capped Java/native heuristic signals for root checks, debugger checks, instrumentation, and SSL pinning.
+
+### `createDetectionHooksModule(config?): AgentModule`
+
+Creates a disabled-by-default observe-only hook module. When enabled, it logs root-ish file/process checks, debugger checks, and common SSL/TLS API calls while always calling the original implementation.
+
+### `PassiveAnalysisConfig`
+
+```ts
+interface PassiveAnalysisConfig {
+  enabled?: boolean;
+  includeProcess?: boolean;
+  includeAndroid?: boolean;
+  includeNativeModules?: boolean;
+  includeThreads?: boolean;
+  includeSignals?: boolean;
+  maxNativeSignals?: number;
+  maxJavaClassSignals?: number;
+  maxJavaMethodSignals?: number;
+  scanNativeExports?: boolean;
+  scanNativeImports?: boolean;
+  scanNativeSymbols?: boolean;
+}
+```
+
+### `DetectionHooksConfig`
+
+```ts
+interface DetectionHooksConfig {
+  enabled?: boolean;
+  root?: boolean;
+  debugger?: boolean;
+  ssl?: boolean;
+}
+```
+
+Signal records are heuristic indicators, not proof that a control is active.
 
 ## Android
 
@@ -488,6 +533,9 @@ interface SecurityDetectorBypassConfig {
   returnClassName: string;
 }
 ```
+
+
+
 
 
 

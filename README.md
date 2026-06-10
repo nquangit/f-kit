@@ -55,14 +55,18 @@ import { Java, createLogger, runAgent, type AgentModule } from "@cinna/frida-kit
 import { withJava } from "@cinna/frida-kit/android";
 import { startFlutterBurp } from "@cinna/frida-kit/flutter";
 import { attachExport } from "@cinna/frida-kit/native";
+import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 ```
 
 ## Notes
 
 - This is TypeScript, not old JavaScript-style Frida scripts.
 - Android bridge usage is explicit, but consumer projects should import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers, so `withJava()` and `Java.use()` share one bridge instance.
-- Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value detail blocks.
+- Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value blocks.
+- `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks.
 - Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.
+
+
 
 
 

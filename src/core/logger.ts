@@ -181,16 +181,9 @@ function formatLogEvent(event: LogEvent): string {
 }
 
 function formatPrettyMetadata(metadata: JsonValue[], colorEnabled: boolean): string {
-  const lines = [`${indent(1)}details:`];
-
-  if (metadata.length === 1) {
-    lines.push(...formatValueBody(metadata[0], 2, false));
-    return styleText(lines.join("\n"), ["dim"], colorEnabled);
-  }
-
-  for (let index = 0; index < metadata.length; index += 1) {
-    lines.push(...formatNamedValue(`[${index}]`, metadata[index] ?? null, 2, false));
-  }
+  const lines = metadata.length === 1
+    ? formatValueBody(metadata[0], 1, false)
+    : metadata.flatMap((item, index) => formatNamedValue(`[${index}]`, item ?? null, 1, false));
 
   return styleText(lines.join("\n"), ["dim"], colorEnabled);
 }
@@ -476,6 +469,7 @@ function hashNamespace(namespace: string): number {
   }
   return hash >>> 0;
 }
+
 
 
 

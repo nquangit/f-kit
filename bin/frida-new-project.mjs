@@ -304,6 +304,10 @@ npm run build:agent:debug
 frida -U -f <package.name> -l dist/agent.js
 \`\`\`
 
+## Default Analysis
+
+Generated agents enable passive app analysis by default. They log process details, Android package metadata, loaded native modules, thread entrypoints, and heuristic Java/native indicators for technologies, root checks, debugger checks, and SSL pinning. Optional detection hooks are generated but disabled by default and only log while calling original implementations.
+
 ## Files
 
 - \`agent/config.ts\`: project config and target values.
@@ -320,7 +324,9 @@ function renderAgentConfig(name) {
   return `import {
   LogLevel,
   type AgentConfig,
-  type FlutterBurpTarget
+  type DetectionHooksConfig,
+  type FlutterBurpTarget,
+  type PassiveAnalysisConfig
 } from "@cinna/frida-kit";
 
 export interface FlutterBurpProjectConfig {
@@ -332,6 +338,8 @@ export interface FlutterBurpProjectConfig {
 
 export interface ProjectConfig {
   agent: AgentConfig;
+  passiveAnalysis: PassiveAnalysisConfig;
+  detectionHooks: DetectionHooksConfig;
   flutterBurp: FlutterBurpProjectConfig;
 }
 
@@ -343,6 +351,26 @@ export const projectConfig: ProjectConfig = {
     runtime: {
       project: "${name}"
     }
+  },
+  passiveAnalysis: {
+    enabled: true,
+    includeProcess: true,
+    includeAndroid: true,
+    includeNativeModules: true,
+    includeThreads: true,
+    includeSignals: true,
+    maxNativeSignals: 80,
+    maxJavaClassSignals: 80,
+    maxJavaMethodSignals: 80,
+    scanNativeExports: true,
+    scanNativeImports: true,
+    scanNativeSymbols: true
+  },
+  detectionHooks: {
+    enabled: false,
+    root: true,
+    debugger: true,
+    ssl: true
   },
   flutterBurp: {
     enabled: false,
@@ -359,6 +387,8 @@ export const projectConfig: ProjectConfig = {
 function renderAgentIndex() {
   return `import {
   Java,
+  createDetectionHooksModule,
+  createPassiveAnalysisModule,
   getRuntimeInfo,
   runAgent,
   startFlutterBurp,
@@ -395,6 +425,9 @@ const androidModule: AgentModule = {
   }
 };
 
+const passiveAnalysisModule = createPassiveAnalysisModule(projectConfig.passiveAnalysis);
+const detectionHooksModule = createDetectionHooksModule(projectConfig.detectionHooks);
+
 const flutterBurpModule: AgentModule = {
   name: "flutter-burp",
   enabled: projectConfig.flutterBurp.enabled,
@@ -418,6 +451,8 @@ const flutterBurpModule: AgentModule = {
 runAgent(projectConfig.agent, [
   runtimeModule,
   androidModule,
+  passiveAnalysisModule,
+  detectionHooksModule,
   flutterBurpModule
 ]);
 `;
@@ -511,6 +546,12 @@ npm run build:agent:debug
 frida -U -f <package.name> -l dist/agent.js
 \`\`\`
 
+## Default Passive Analysis
+
+The generated agent enables \`projectConfig.passiveAnalysis\` by default. It logs process/runtime details, Android package metadata, loaded native modules, thread entrypoints, and capped heuristic indicators for technologies, root/debug checks, instrumentation, and SSL pinning. These are passive signals only; they do not prove a control exists and they do not change app behavior.
+
+\`projectConfig.detectionHooks\` is generated with \`enabled: false\`. If enabled, it installs universal observe-only hooks for root-ish file/process checks, debugger checks, and common SSL/TLS APIs. These hooks log and call the original implementation.
+
 ## Android Bridge Imports
 
 When using kit helpers like \`withJava()\`, import \`Java\` from \`@cinna/frida-kit\` or \`@cinna/frida-kit/android\`. Avoid importing \`Java\` directly from \`frida-java-bridge\` in generated project modules, because that can create a second bridge instance whose class loader is not initialized.
@@ -534,9 +575,11 @@ npm run build:agent
 
 ## Configure
 
-Edit \`agent/config.ts\` for target-specific values. The Flutter Burp module is disabled by default:
+Edit \`agent/config.ts\` for target-specific values. Passive analysis is enabled by default, detection hooks and Flutter Burp are disabled by default:
 
 \`\`\`ts
+passiveAnalysis: { enabled: true }
+detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
 flutterBurp: {
   enabled: false,
   burpHost: "127.0.0.1",
@@ -624,6 +667,7 @@ Examples:
   frida-new-project D:\\Work\\agent --force --kit-path D:\\Me\\PEN\\Mobile\\frida_base
 `);
 }
+
 
 
 

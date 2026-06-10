@@ -97,6 +97,12 @@ export function installMyFlutterHook(options: MyFlutterOptions = {}): Invocation
 }
 ```
 
+## Add An Analyze Helper
+
+1. Create reusable analysis helpers under `src/analyze/`.
+2. Keep passive analysis separate from behavior-changing hooks.
+3. Export public helpers from `src/analyze/index.ts` and `src/index.ts`.
+4. Keep default generated hooks observe-only unless a target-specific module intentionally bypasses behavior.
 ## Add A Native Helper
 
 1. Create the helper under `src/native/`.
@@ -209,5 +215,6 @@ When adding a function:
 - Calling `console.log()` directly instead of using the logger.
 - Adding a new file but forgetting to export it from the local `index.ts`.
 - Building only `dist/agent.js` and forgetting to rebuild `lib/` before another project imports the package.
+
 
 
