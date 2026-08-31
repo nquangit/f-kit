@@ -1,6 +1,7 @@
 node_modules/
 dist/
 lib/
+.frida-build/
 *.log
 *.tmp
 .DS_Store

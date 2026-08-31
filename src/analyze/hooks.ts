@@ -5,17 +5,18 @@ import { serializeError } from "../core/serialization.js";
 import type { DetectionHooksConfig } from "./types.js";
 
 type JavaObject = Record<string, unknown>;
+type JavaImplementation = (this: unknown, ...args: unknown[]) => unknown;
 
 interface JavaOverload {
   argumentTypes?: Array<{ className?: string; name?: string }>;
   returnType?: { className?: string; name?: string };
-  implementation?: (this: unknown, ...args: unknown[]) => unknown;
+  implementation?: JavaImplementation | null;
   call(thisArg: unknown, ...args: unknown[]): unknown;
 }
 
 interface JavaMethodDispatcher {
   overloads?: JavaOverload[];
-  implementation?: (this: unknown, ...args: unknown[]) => unknown;
+  implementation?: JavaImplementation | null;
   call?(thisArg: unknown, ...args: unknown[]): unknown;
 }
 
@@ -26,6 +27,10 @@ interface HookCallEvent {
   thisValue: unknown;
   args: unknown[];
   result: unknown;
+}
+
+interface DetectionHookHandle {
+  detach(): boolean;
 }
 
 const defaultDetectionHooksConfig: Required<DetectionHooksConfig> = {
@@ -44,19 +49,27 @@ export function createDetectionHooksModule(config: DetectionHooksConfig = {}): A
     name: "detection-hooks",
     enabled: resolved.enabled,
     setup(context: AgentContext) {
+      const hooks: DetectionHookHandle[] = [];
+      let stopped = false;
+
       withJava(() => {
+        if (stopped) {
+          context.logger.debug("detection hook setup skipped after stop");
+          return;
+        }
+
         let installed = 0;
 
         if (resolved.root) {
-          installed += installRootObservationHooks(context.logger);
+          installed += installRootObservationHooks(context.logger, hooks);
         }
 
         if (resolved.debugger) {
-          installed += installDebuggerObservationHooks(context.logger);
+          installed += installDebuggerObservationHooks(context.logger, hooks);
         }
 
         if (resolved.ssl) {
-          installed += installSslObservationHooks(context.logger);
+          installed += installSslObservationHooks(context.logger, hooks);
         }
 
         context.logger.info("detection hooks installed", {
@@ -67,6 +80,35 @@ export function createDetectionHooksModule(config: DetectionHooksConfig = {}): A
           behavior: "observe-and-call-original"
         });
       }, { logger: context.logger });
+
+      return () => {
+        stopped = true;
+        if (hooks.length === 0) {
+          context.logger.info("detection hooks stopped", { restored: 0, skipped: 0 });
+          return;
+        }
+
+        withJava(() => {
+          let restored = 0;
+          let skipped = 0;
+
+          while (hooks.length > 0) {
+            const hook = hooks.pop();
+            try {
+              if (hook?.detach()) {
+                restored += 1;
+              } else {
+                skipped += 1;
+              }
+            } catch (error) {
+              skipped += 1;
+              context.logger.error("failed to restore detection hook", serializeError(error));
+            }
+          }
+
+          context.logger.info("detection hooks stopped", { restored, skipped });
+        }, { logger: context.logger, now: true });
+      };
     }
   };
 }
@@ -78,10 +120,10 @@ function resolveDetectionHooksConfig(config: DetectionHooksConfig): Required<Det
   };
 }
 
-function installRootObservationHooks(logger: Logger): number {
+function installRootObservationHooks(logger: Logger, hooks: DetectionHookHandle[]): number {
   let installed = 0;
 
-  installed += hookJavaMethodGroup("java.io.File", "exists", logger, event => {
+  installed += hookJavaMethodGroup("java.io.File", "exists", logger, hooks, event => {
     const path = safeToString(callJava(event.thisValue, "getAbsolutePath"));
     if (path !== null && rootIndicatorPattern.test(path)) {
       logger.warn("root file existence checked", {
@@ -91,14 +133,14 @@ function installRootObservationHooks(logger: Logger): number {
     }
   });
 
-  installed += hookJavaMethodGroup("java.lang.Runtime", "exec", logger, event => {
+  installed += hookJavaMethodGroup("java.lang.Runtime", "exec", logger, hooks, event => {
     logger.warn("process execution requested", {
       overload: event.overload,
       args: event.args.map(safeToString)
     });
   });
 
-  installed += hookJavaMethodGroup("java.lang.ProcessBuilder", "start", logger, event => {
+  installed += hookJavaMethodGroup("java.lang.ProcessBuilder", "start", logger, hooks, event => {
     logger.warn("process builder started", {
       command: safeToString(callJava(event.thisValue, "command")),
       result: safeToString(event.result)
@@ -108,17 +150,17 @@ function installRootObservationHooks(logger: Logger): number {
   return installed;
 }
 
-function installDebuggerObservationHooks(logger: Logger): number {
+function installDebuggerObservationHooks(logger: Logger, hooks: DetectionHookHandle[]): number {
   let installed = 0;
 
-  installed += hookJavaMethodGroup("android.os.Debug", "isDebuggerConnected", logger, event => {
+  installed += hookJavaMethodGroup("android.os.Debug", "isDebuggerConnected", logger, hooks, event => {
     logger.warn("debugger check observed", {
       api: `${event.className}.${event.methodName}`,
       result: event.result
     });
   });
 
-  installed += hookJavaMethodGroup("android.os.Debug", "waitingForDebugger", logger, event => {
+  installed += hookJavaMethodGroup("android.os.Debug", "waitingForDebugger", logger, hooks, event => {
     logger.warn("debugger wait check observed", {
       api: `${event.className}.${event.methodName}`,
       result: event.result
@@ -128,54 +170,54 @@ function installDebuggerObservationHooks(logger: Logger): number {
   return installed;
 }
 
-function installSslObservationHooks(logger: Logger): number {
+function installSslObservationHooks(logger: Logger, hooks: DetectionHookHandle[]): number {
   let installed = 0;
 
-  installed += hookJavaMethodGroup("javax.net.ssl.SSLContext", "init", logger, event => {
+  installed += hookJavaMethodGroup("javax.net.ssl.SSLContext", "init", logger, hooks, event => {
     logger.warn("SSLContext.init observed", {
       overload: event.overload,
       args: event.args.map(safeToString)
     });
   });
 
-  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setDefaultHostnameVerifier", logger, event => {
+  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setDefaultHostnameVerifier", logger, hooks, event => {
     logger.warn("default hostname verifier changed", { args: event.args.map(safeToString) });
   });
 
-  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setHostnameVerifier", logger, event => {
+  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setHostnameVerifier", logger, hooks, event => {
     logger.warn("hostname verifier changed", { args: event.args.map(safeToString) });
   });
 
-  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setDefaultSSLSocketFactory", logger, event => {
+  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setDefaultSSLSocketFactory", logger, hooks, event => {
     logger.warn("default SSL socket factory changed", { args: event.args.map(safeToString) });
   });
 
-  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setSSLSocketFactory", logger, event => {
+  installed += hookJavaMethodGroup("javax.net.ssl.HttpsURLConnection", "setSSLSocketFactory", logger, hooks, event => {
     logger.warn("SSL socket factory changed", { args: event.args.map(safeToString) });
   });
 
-  installed += hookJavaMethodGroup("okhttp3.CertificatePinner", "check", logger, event => {
+  installed += hookJavaMethodGroup("okhttp3.CertificatePinner", "check", logger, hooks, event => {
     logger.warn("OkHttp certificate pin check observed", {
       overload: event.overload,
       args: event.args.map(safeToString)
     });
   });
 
-  installed += hookJavaMethodGroup("okhttp3.CertificatePinner", "check$okhttp", logger, event => {
+  installed += hookJavaMethodGroup("okhttp3.CertificatePinner", "check$okhttp", logger, hooks, event => {
     logger.warn("OkHttp certificate pin check observed", {
       overload: event.overload,
       args: event.args.map(safeToString)
     });
   });
 
-  installed += hookJavaMethodGroup("com.android.org.conscrypt.TrustManagerImpl", "checkServerTrusted", logger, event => {
+  installed += hookJavaMethodGroup("com.android.org.conscrypt.TrustManagerImpl", "checkServerTrusted", logger, hooks, event => {
     logger.warn("Conscrypt trust check observed", {
       overload: event.overload,
       args: event.args.map(safeToString)
     });
   });
 
-  installed += hookJavaMethodGroup("javax.net.ssl.X509TrustManager", "checkServerTrusted", logger, event => {
+  installed += hookJavaMethodGroup("javax.net.ssl.X509TrustManager", "checkServerTrusted", logger, hooks, event => {
     logger.warn("X509 trust check observed", {
       overload: event.overload,
       args: event.args.map(safeToString)
@@ -189,6 +231,7 @@ function hookJavaMethodGroup(
   className: string,
   methodName: string,
   logger: Logger,
+  hooks: DetectionHookHandle[],
   onCall: (event: HookCallEvent) => void
 ): number {
   try {
@@ -204,26 +247,50 @@ function hookJavaMethodGroup(
 
     for (const overload of overloads) {
       const signature = formatOverloadSignature(overload);
-      overload.implementation = function (this: unknown, ...args: unknown[]) {
-        const result = overload.call(this, ...args);
-        try {
-          onCall({
-            className,
-            methodName,
-            overload: signature,
-            thisValue: this,
-            args,
-            result
-          });
-        } catch (error) {
-          logger.debug("detection hook logger failed", {
-            className,
-            methodName,
-            error: serializeError(error)
-          });
+      const previousImplementation = overload.implementation ?? null;
+      let active = true;
+      const installedImplementation: JavaImplementation = function (
+        this: unknown,
+        ...args: unknown[]
+      ) {
+        const result = previousImplementation === null
+          ? overload.call(this, ...args)
+          : previousImplementation.apply(this, args);
+        if (active) {
+          try {
+            onCall({
+              className,
+              methodName,
+              overload: signature,
+              thisValue: this,
+              args,
+              result
+            });
+          } catch (error) {
+            logger.debug("detection hook logger failed", {
+              className,
+              methodName,
+              error: serializeError(error)
+            });
+          }
         }
         return result;
       };
+      overload.implementation = installedImplementation;
+      const ownedImplementation = overload.implementation;
+      if (ownedImplementation === undefined || ownedImplementation === null) {
+        throw new Error("Frida Java bridge did not retain the detection hook implementation");
+      }
+      hooks.push({
+        detach() {
+          active = false;
+          if (overload.implementation !== ownedImplementation) {
+            return false;
+          }
+          overload.implementation = previousImplementation;
+          return true;
+        }
+      });
       installed += 1;
     }
 

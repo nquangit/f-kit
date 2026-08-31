@@ -50,7 +50,7 @@
     "build:agent": "node scripts/build-agent.mjs release",
     "build:agent:debug": "node scripts/build-agent.mjs debug",
     "prewatch": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\"",
-    "watch": "frida-compile agent/index.ts -o dist/agent.js -w"
+    "watch": "node scripts/build-agent.mjs watch"
   },
   "keywords": [
     "frida",

@@ -30,15 +30,31 @@ const skipped = [];
 await mkdir(targetDir, { recursive: true });
 
 await writeProjectPackageJson(targetDir, projectName, kitPath, options);
-await writeTextFile(path.join(targetDir, "tsconfig.json"), renderTsconfig(), options.force);
+await writeTextFile(path.join(targetDir, "tsconfig.json"), renderTsconfig(options.mode), options.force);
 await writeGitignore(path.join(targetDir, ".gitignore"), options.force);
-await writeTextFile(path.join(targetDir, "README.md"), renderReadme(projectName), options.force);
-await writeTextFile(path.join(targetDir, "agent", "config.ts"), renderAgentConfig(projectName), options.force);
-await writeTextFile(path.join(targetDir, "agent", "index.ts"), renderAgentIndex(), options.force);
-await writeTextFile(path.join(targetDir, "scripts", "build-agent.mjs"), renderBuildAgentScript(), options.force);
-await writeTextFile(path.join(targetDir, "examples", "android-method-hook.ts"), renderAndroidExample(), options.force);
-await writeTextFile(path.join(targetDir, "examples", "flutter-burp.ts"), renderFlutterExample(), options.force);
-await writeTextFile(path.join(targetDir, "docs", "PROJECT_SETUP.md"), renderProjectSetup(projectName, kitPath), options.force);
+await writeTextFile(path.join(targetDir, "README.md"), renderReadme(projectName, options.mode), options.force);
+
+if (options.mode === "simple") {
+  await writeTextFile(path.join(targetDir, "agent", "main.js"), renderSimpleAgent(projectName), options.force);
+  await writeTextFile(path.join(targetDir, "agent", "globals.d.ts"), renderSimpleGlobals(), options.force);
+  await writeTextFile(path.join(targetDir, "examples", "android-method-hook.js"), renderSimpleAndroidExample(), options.force);
+} else {
+  await writeTextFile(path.join(targetDir, "agent", "config.ts"), renderAgentConfig(projectName), options.force);
+  await writeTextFile(path.join(targetDir, "agent", "index.ts"), renderAgentIndex(), options.force);
+  await writeTextFile(path.join(targetDir, "examples", "android-method-hook.ts"), renderAndroidExample(), options.force);
+  await writeTextFile(path.join(targetDir, "examples", "flutter-burp.ts"), renderFlutterExample(), options.force);
+}
+
+await writeTextFile(
+  path.join(targetDir, "scripts", "build-agent.mjs"),
+  await renderBuildAgentScript(options.mode),
+  options.force
+);
+await writeTextFile(
+  path.join(targetDir, "docs", "PROJECT_SETUP.md"),
+  renderProjectSetup(projectName, kitPath, options.mode),
+  options.force
+);
 await copyDocs(targetDir, options.force);
 
 if (options.install) {
@@ -55,7 +71,8 @@ function parseArgs(args) {
     install: false,
     help: false,
     link: "file",
-    kitPath: null
+    kitPath: null,
+    mode: "simple"
   };
 
   for (let index = 0; index < args.length; index += 1) {
@@ -81,6 +98,10 @@ function parseArgs(args) {
       parsed.kitPath = requireArg(args, ++index, "--kit-path");
     } else if (arg.startsWith("--kit-path=")) {
       parsed.kitPath = arg.slice("--kit-path=".length);
+    } else if (arg === "--mode") {
+      parsed.mode = parseMode(requireArg(args, ++index, "--mode"));
+    } else if (arg.startsWith("--mode=")) {
+      parsed.mode = parseMode(arg.slice("--mode=".length));
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown option: ${arg}`);
     } else if (parsed.targetDir === null) {
@@ -104,6 +125,13 @@ function requireArg(args, index, optionName) {
 function parseLinkMode(value) {
   if (value !== "file" && value !== "none") {
     throw new Error("--link must be either file or none");
+  }
+  return value;
+}
+
+function parseMode(value) {
+  if (value !== "simple" && value !== "structured") {
+    throw new Error("--mode must be either simple or structured");
   }
   return value;
 }
@@ -157,7 +185,7 @@ function createPackageJson(name, kitRoot, linkMode) {
       typecheck: "tsc -p tsconfig.json --noEmit",
       "build:agent": "node scripts/build-agent.mjs release",
       "build:agent:debug": "node scripts/build-agent.mjs debug",
-      watch: "frida-compile agent/index.ts -o dist/agent.js -w"
+      watch: "node scripts/build-agent.mjs watch"
     },
     devDependencies
   };
@@ -185,6 +213,7 @@ async function writeGitignore(filePath, force) {
     "node_modules/",
     "dist/",
     "lib/",
+    ".frida-build/",
     "*.log",
     "*.tmp",
     ".DS_Store",
@@ -264,7 +293,8 @@ function runNpmInstall(projectDir) {
   }
 }
 
-function renderTsconfig() {
+function renderTsconfig(mode) {
+  const simple = mode === "simple";
   return `${JSON.stringify({
     compilerOptions: {
       target: "ES2022",
@@ -277,14 +307,59 @@ function renderTsconfig() {
       skipLibCheck: true,
       esModuleInterop: true,
       forceConsistentCasingInFileNames: true,
-      isolatedModules: true
+      isolatedModules: true,
+      ...(simple ? { allowJs: true, checkJs: false } : {})
     },
-    include: ["agent/**/*.ts", "examples/**/*.ts"],
+    include: simple
+      ? ["agent/**/*", "examples/**/*"]
+      : ["agent/**/*.ts", "examples/**/*.ts"],
     exclude: ["node_modules", "dist", "lib"]
   }, null, 2)}\n`;
 }
 
-function renderReadme(name) {
+function renderReadme(name, mode) {
+  if (mode === "simple") {
+    return `# ${name}
+
+Frida 17+ JavaScript project initialized by @cinna/frida-kit in simple mode.
+
+## Start Here
+
+Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, and observe-only detection hooks in code.
+
+## Build
+
+~~~powershell
+npm install
+npm run typecheck
+npm run build:agent
+npm run build:agent:debug
+~~~
+
+Build a different JavaScript file with the same compatibility wrapper:
+
+~~~powershell
+npm run build:agent -- examples/android-method-hook.js
+~~~
+
+## Load
+
+~~~powershell
+frida -U -f <package.name> -l dist/agent.js
+~~~
+
+## Files
+
+- agent/main.js: plain JavaScript entrypoint and component configuration.
+- agent/globals.d.ts: editor completion for the injected Java and FridaKit globals.
+- scripts/build-agent.mjs: release/debug/watch builder and JavaScript compatibility wrapper.
+- docs/PROJECT_SETUP.md: project-specific setup notes.
+- docs/API_REFERENCE.md: full @cinna/frida-kit API reference.
+
+For the advanced module-oriented scaffold, initialize with --mode structured.
+`;
+  }
+
   return `# ${name}
 
 Frida 17+ TypeScript project initialized by \`@cinna/frida-kit\`.
@@ -458,39 +533,92 @@ runAgent(projectConfig.agent, [
 `;
 }
 
-function renderBuildAgentScript() {
-  return `import frida from "frida";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-import process from "node:process";
+async function renderBuildAgentScript(mode) {
+  const sourcePath = path.join(packageRoot, "scripts", "build-agent.mjs");
+  const source = await readFile(sourcePath, "utf8");
+  const defaultEntrypoint = mode === "simple" ? "agent/main.js" : "agent/index.ts";
 
-const mode = process.argv[2] ?? "release";
-const debug = mode === "debug";
-const output = debug ? "dist/agent.debug.js" : "dist/agent.js";
+  return source
+    .replace(
+      'const defaultEntrypoint = "agent/index.ts";',
+      `const defaultEntrypoint = ${JSON.stringify(defaultEntrypoint)};`
+    )
+    .replace(
+      'const simpleKitImport = "../src/index.js";',
+      'const simpleKitImport = "@cinna/frida-kit";'
+    );
+}
 
-const compiler = new frida.Compiler();
-
-compiler.diagnostics.connect(diagnostics => {
-  for (const diagnostic of diagnostics) {
-    const location = diagnostic.file === undefined
-      ? ""
-      : \`\${diagnostic.file.path}:\${diagnostic.file.line + 1n}:\${diagnostic.file.character + 1n} \`;
-    console.log(\`\${location}\${diagnostic.category} TS\${diagnostic.code}: \${diagnostic.text}\`);
+function renderSimpleAgent(name) {
+  return `const agent = FridaKit.start({
+  name: "${name}-agent",
+  logging: {
+    enabled: true,
+    level: "debug",
+    color: true,
+    mirrorToHost: false
+  },
+  analyzer: {
+    enabled: true,
+    includeProcess: true,
+    includeAndroid: true,
+    includeNativeModules: true,
+    includeThreads: true,
+    includeSignals: true,
+    maxNativeSignals: 80,
+    maxJavaClassSignals: 80,
+    maxJavaMethodSignals: 80,
+    scanNativeExports: true,
+    scanNativeImports: true,
+    scanNativeSymbols: true
+  },
+  detectionHooks: {
+    enabled: false,
+    root: true,
+    debugger: true,
+    ssl: true
+  },
+  runtime: {
+    project: "${name}"
   }
 });
 
-const bundle = await compiler.build("agent/index.ts", {
-  projectRoot: process.cwd(),
-  outputFormat: "unescaped",
-  bundleFormat: "esm",
-  typeCheck: "full",
-  sourceMaps: debug ? frida.SourceMaps.Included : frida.SourceMaps.Omitted,
-  compression: debug ? frida.JsCompression.None : frida.JsCompression.Terser
+const log = agent.createLogger("main");
+log.info("simple JavaScript agent ready");
+
+// Paste ordinary Frida JavaScript below this line. Existing scripts that call
+// Java.perform() can be pasted unchanged; Java and FridaKit are provided by the builder.
+`;
+}
+
+function renderSimpleGlobals() {
+  return `export {};
+
+declare global {
+  const Java: typeof import("@cinna/frida-kit").Java;
+  const FridaKit: import("@cinna/frida-kit").SimpleApi;
+}
+`;
+}
+
+function renderSimpleAndroidExample() {
+  return `const agent = FridaKit.start({
+  name: "android-method-hook",
+  logging: { enabled: true, level: "debug" },
+  analyzer: false,
+  detectionHooks: false
 });
 
-await mkdir(path.dirname(output), { recursive: true });
-await writeFile(output, bundle, "utf8");
-console.log(\`Wrote \${output} (\${bundle.length} bytes)\`);
+const log = agent.createLogger("hook");
+
+Java.perform(function () {
+  const Target = Java.use("com.example.Target");
+
+  Target.methodName.implementation = function () {
+    log.info("Target.methodName called");
+    return undefined;
+  };
+});
 `;
 }
 
@@ -526,7 +654,69 @@ export function installFlutterBurpExample(): InvocationListener[] {
 `;
 }
 
-function renderProjectSetup(name, kitRoot) {
+function renderProjectSetup(name, kitRoot, mode) {
+  if (mode === "simple") {
+    return `# ${name} Project Setup
+
+This project was initialized by frida-new-project in simple JavaScript mode.
+
+## Edit And Build
+
+Put ordinary Frida JavaScript in agent/main.js. The build wrapper injects the Frida 17 Java bridge as Java and the typed helper facade as FridaKit before evaluating your script.
+
+~~~powershell
+npm install
+npm run typecheck
+npm run build:agent
+frida -U -f <package.name> -l dist/agent.js
+~~~
+
+Use npm run build:agent:debug for embedded source maps and npm run watch while editing. To build another plain JavaScript file:
+
+~~~powershell
+npm run build:agent -- examples/android-method-hook.js
+~~~
+
+## Configure Components In Code
+
+~~~js
+const agent = FridaKit.start({
+  name: "${name}-agent",
+  logging: { enabled: true, level: "debug" },
+  analyzer: { enabled: true, includeAndroid: true },
+  detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
+});
+
+const log = agent.createLogger("my-hook");
+~~~
+
+logging defaults to enabled. The analyzer and detection hooks default to disabled when omitted. Setting a component to true enables its defaults; setting it to false disables it.
+
+The passive analyzer collects and logs information but does not change app behavior. Detection hooks are observe-only, call original implementations, and restore the Java overloads they still own when agent.stop() runs.
+
+## Paste Existing JavaScript
+
+Existing scripts can be pasted below the generated setup, including scripts that already contain Java.perform(function () { ... }). Do not add an import for Java; the compatibility wrapper supplies the same bridge instance used by the kit.
+
+## Library Link
+
+The generated package.json links @cinna/frida-kit from:
+
+~~~text
+${kitRoot}
+~~~
+
+After changing the kit source, rebuild it before rebuilding this project:
+
+~~~powershell
+cd ${kitRoot}
+npm run build:lib
+cd -
+npm run build:agent
+~~~
+`;
+  }
+
   return `# ${name} Project Setup
 
 This project was initialized by \`frida-new-project\`.
@@ -622,6 +812,7 @@ function printSummary(projectDir, name, kitRoot, initOptions) {
   console.log("Credit: nquangit");
   console.log(`Initialized ${name}`);
   console.log(`Project: ${projectDir}`);
+  console.log(`Mode: ${initOptions.mode}`);
   if (initOptions.link === "file") {
     console.log(`Linked @cinna/frida-kit: file:${toPosixPath(kitRoot)}`);
   }
@@ -654,6 +845,7 @@ function printHelp() {
 
 Options:
   --name <name>       Package/project name. Defaults to target directory name.
+  --mode <mode>       Project mode: simple or structured. Default: simple.
   --force             Overwrite generated files instead of keeping existing files.
   --install           Run npm install after files are generated.
   --no-install        Do not run npm install. This is the default.
@@ -663,6 +855,7 @@ Options:
 
 Examples:
   frida-new-project D:\\Work\\mobile-agent --name mobile-agent
+  frida-new-project D:\\Work\\typed-agent --mode structured
   frida-new-project . --install
   frida-new-project D:\\Work\\agent --force --kit-path D:\\Me\\PEN\\Mobile\\frida_base
 `);

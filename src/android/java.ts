@@ -20,13 +20,23 @@ export interface HookJavaMethodOptions {
   logger?: Logger;
 }
 
+export interface JavaMethodHookHandle {
+  className: string;
+  methodName: string;
+  overload: string[] | null;
+  detach(): void;
+  isAttached(): boolean;
+}
+
 interface JavaMethodOverload {
-  implementation: JavaMethodImplementation;
+  implementation: JavaMethodImplementation | null;
+  call(thisArg: unknown, ...args: unknown[]): unknown;
 }
 
 interface JavaMethodDispatcher {
-  implementation?: JavaMethodImplementation;
+  implementation?: JavaMethodImplementation | null;
   overload?: (...types: string[]) => JavaMethodOverload;
+  call?(thisArg: unknown, ...args: unknown[]): unknown;
 }
 
 export function withJava<T>(fn: () => T, options: WithJavaOptions = {}): void {
@@ -68,10 +78,16 @@ export function useJavaClass<T extends JavaClassWrapper = JavaClassWrapper>(
 }
 
 export function hookJavaMethod(options: HookJavaMethodOptions): boolean {
+  return installJavaMethodHook(options) !== null;
+}
+
+export function installJavaMethodHook(
+  options: HookJavaMethodOptions
+): JavaMethodHookHandle | null {
   const logger = options.logger ?? createLogger("android.hook");
   const klass = useJavaClass(options.className, logger);
   if (klass === null) {
-    return false;
+    return null;
   }
 
   const dispatcher = klass[options.methodName] as JavaMethodDispatcher | undefined;
@@ -80,21 +96,49 @@ export function hookJavaMethod(options: HookJavaMethodOptions): boolean {
       className: options.className,
       methodName: options.methodName
     });
-    return false;
+    return null;
   }
 
   try {
+    let target: JavaMethodOverload | JavaMethodDispatcher;
     if (options.overload !== undefined) {
       if (typeof dispatcher.overload !== "function") {
         logger.error("Java method has no overload selector", {
           className: options.className,
           methodName: options.methodName
         });
-        return false;
+        return null;
       }
-      dispatcher.overload(...options.overload).implementation = options.implementation;
+      target = dispatcher.overload(...options.overload);
     } else {
-      dispatcher.implementation = options.implementation;
+      target = dispatcher;
+    }
+
+    const previousImplementation = target.implementation ?? null;
+    let enabled = true;
+    let restorePending = true;
+    const installedImplementation: JavaMethodImplementation = function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      if (enabled) {
+        return options.implementation.apply(this, args);
+      }
+
+      if (previousImplementation !== null) {
+        return previousImplementation.apply(this, args);
+      }
+
+      if (typeof target.call === "function") {
+        return target.call(this, ...args);
+      }
+
+      throw new Error("Unable to call the original Java method after hook detachment");
+    };
+    target.implementation = installedImplementation;
+    const ownedImplementation = target.implementation;
+    if (ownedImplementation === undefined || ownedImplementation === null) {
+      throw new Error("Frida Java bridge did not retain the installed implementation");
     }
 
     logger.info("Java method hooked", {
@@ -102,14 +146,64 @@ export function hookJavaMethod(options: HookJavaMethodOptions): boolean {
       methodName: options.methodName,
       overload: options.overload ?? null
     });
-    return true;
+
+    return {
+      className: options.className,
+      methodName: options.methodName,
+      overload: options.overload ?? null,
+      detach() {
+        enabled = false;
+        if (!restorePending) {
+          return;
+        }
+
+        try {
+          if (target.implementation !== ownedImplementation) {
+            restorePending = false;
+            logger.warn("Java method hook ownership changed; restore skipped", {
+              className: options.className,
+              methodName: options.methodName,
+              overload: options.overload ?? null
+            });
+            return;
+          }
+
+          target.implementation = previousImplementation;
+          restorePending = false;
+          logger.info("Java method hook restored", {
+            className: options.className,
+            methodName: options.methodName,
+            overload: options.overload ?? null
+          });
+        } catch (error) {
+          logger.error("failed to restore Java method hook", {
+            className: options.className,
+            methodName: options.methodName,
+            overload: options.overload ?? null,
+            error: serializeError(error)
+          });
+          throw error;
+        }
+      },
+      isAttached() {
+        if (!enabled) {
+          return false;
+        }
+
+        try {
+          return target.implementation === ownedImplementation;
+        } catch {
+          return false;
+        }
+      }
+    };
   } catch (error) {
     logger.error("failed to hook Java method", {
       className: options.className,
       methodName: options.methodName,
       error: serializeError(error)
     });
-    return false;
+    return null;
   }
 }
 

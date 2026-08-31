@@ -1,6 +1,6 @@
 # Cinna Frida Kit
 
-Reusable Frida 17+ TypeScript helpers plus a ready-to-bundle agent scaffold.
+Reusable Frida 17+ TypeScript helpers plus simple JavaScript and structured TypeScript agent scaffolds.
 
 This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@cinna/frida-kit`, then import only the helpers you need.
 
@@ -41,6 +41,25 @@ Run directly from this repository:
 node .\bin\frida-new-project.mjs D:\Work\new-frida-agent --name new-frida-agent
 ```
 
+The initializer defaults to simple JavaScript mode. It creates an `agent/main.js` where existing Frida scripts can be pasted without imports or TypeScript conversion. The build wrapper injects `Java` and a `FridaKit` facade:
+
+```js
+const agent = FridaKit.start({
+  name: "my-agent",
+  logging: { enabled: true, level: "debug" },
+  analyzer: { enabled: true },
+  detectionHooks: { enabled: false }
+});
+
+const log = agent.createLogger("main");
+```
+
+Use the original module-oriented scaffold when needed:
+
+```powershell
+node .\bin\frida-new-project.mjs D:\Work\typed-agent --mode structured
+```
+
 Or register the command globally for local development:
 
 ```powershell
@@ -60,7 +79,7 @@ import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 
 ## Notes
 
-- This is TypeScript, not old JavaScript-style Frida scripts.
+- Library internals remain strict TypeScript. Simple projects support old JavaScript-style Frida scripts through the generated compatibility wrapper.
 - Android bridge usage is explicit, but consumer projects should import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers, so `withJava()` and `Java.use()` share one bridge instance.
 - Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value blocks.
 - `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks.

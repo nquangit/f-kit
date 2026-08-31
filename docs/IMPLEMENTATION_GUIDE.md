@@ -65,6 +65,17 @@ npm install --save-dev D:\Me\PEN\Mobile\frida_base\cinna-frida-kit-0.1.0.tgz
 
 ## Minimal Consumer Project
 
+For the lowest-friction workflow, use the initializer's default simple mode:
+
+```powershell
+node .\bin\frida-new-project.mjs D:\Path\To\Another\FridaProject --name another-frida-project
+cd D:\Path\To\Another\FridaProject
+npm install
+npm run build:agent
+```
+
+Edit `agent/main.js`; the generated builder injects `Java` and `FridaKit`, embeds the untouched JavaScript with a useful virtual filename, and bundles the bridge and typed components. Use `--mode structured` for the TypeScript project described below.
+
 The other project should also be a Frida TypeScript project with `frida-compile`, TypeScript, and Frida Gum types.
 
 ```json

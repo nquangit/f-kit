@@ -13,6 +13,34 @@ This reference covers the package exports and the current agent-local module.
 
 ## Core: Agent Runner
 
+### Simple JavaScript Facade
+
+`createSimpleApi()` creates the facade injected as the global `FridaKit` object by simple-project build wrappers. `startSimpleAgent(options?)` starts the same facade directly from a module.
+
+```js
+const agent = FridaKit.start({
+  name: "target-agent",
+  logging: { enabled: true, level: "debug" },
+  analyzer: { enabled: true, includeAndroid: true },
+  detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
+});
+
+const log = agent.createLogger("hook");
+```
+
+`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. An explicitly supplied options object is enabled unless it contains `enabled: false`.
+
+`SimpleApi` exposes:
+
+- `Java`: the kit's shared `frida-java-bridge` instance
+- `start(options?)`: start one simple agent
+- `createLogger(namespace)`: create a logger before or after startup
+- `getState()`: return current state or `null`
+- `stop()`: execute registered teardowns and return state, or `null`
+- `isStarted()`: report whether the facade has an active agent
+
+`SimpleAgent` exposes its `context`, root `logger`, `createLogger(namespace)`, `getState()`, and idempotent `stop()` methods. Passive analysis is a one-time collection operation. Java detection hooks are observe-only and restore the implementations they still own when stopped.
+
 ### `runAgent(config?: AgentConfig, modules?: AgentModule[]): AgentContext`
 
 Initializes logger config, creates shared state, registers default RPC exports, runs enabled modules, and returns the agent context.
@@ -59,10 +87,12 @@ interface AgentContext {
   addTeardown(teardown: AgentTeardown): void;
   getState(): JsonValue;
   setState(key: string, value: unknown): void;
+  stop(): JsonValue;
 }
 ```
 
 Use `context.logger` inside modules so each module gets a namespace like `<agent-name>:<module-name>`.
+`stop()` runs registered teardowns once, records `stopped: true` in state, and returns serialized state. The RPC `unload()` export calls the same method.
 
 ### `AgentTeardown`
 
@@ -361,6 +391,36 @@ hookJavaMethod({
 });
 ```
 
+This compatibility helper intentionally returns only a boolean. Use `installJavaMethodHook()` when the caller needs to restore the implementation later.
+
+### `installJavaMethodHook(options): JavaMethodHookHandle | null`
+
+Installs the same Java method replacement and returns an ownership-aware handle. `detach()` immediately makes its wrapper inert, then restores the previous implementation when this handle still owns the method. If a newer user hook owns it, restoration is skipped so that hook is not removed; the inert wrapper safely passes through if it is restored later by that newer hook.
+
+```ts
+const hook = installJavaMethodHook({
+  className: "com.example.Target",
+  methodName: "check",
+  implementation() {
+    return false;
+  }
+});
+
+hook?.detach();
+```
+
+### `JavaMethodHookHandle`
+
+```ts
+interface JavaMethodHookHandle {
+  className: string;
+  methodName: string;
+  overload: string[] | null;
+  detach(): void;
+  isAttached(): boolean;
+}
+```
+
 ### `WithJavaOptions`
 
 ```ts
@@ -500,7 +560,7 @@ Creates an agent module that:
 
 - optionally installs Flutter Burp native redirect hooks
 - optionally hooks a Java detector method and returns a new configured Java object
-- detaches native listeners during teardown
+- detaches native listeners and restores its owned Java detector hook during teardown
 
 ### `BypassSslConfig`
 

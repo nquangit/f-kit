@@ -12,6 +12,7 @@ export interface AgentContext {
   addTeardown(teardown: AgentTeardown): void;
   getState(): JsonValue;
   setState(key: string, value: unknown): void;
+  stop(): JsonValue;
 }
 
 export interface AgentModule {
@@ -29,6 +30,7 @@ export function runAgent(config: AgentConfig = {}, modules: AgentModule[] = []):
 
   const logger = createLogger(resolvedConfig.name);
   const teardowns: AgentTeardown[] = [];
+  let stopped = false;
   const state = createRpcState(resolvedConfig.name, {
     runtime: {
       ...resolvedConfig.runtime,
@@ -49,17 +51,30 @@ export function runAgent(config: AgentConfig = {}, modules: AgentModule[] = []):
     },
     setState(key, value) {
       state.values[key] = value;
+    },
+    stop() {
+      if (stopped) {
+        return context.getState();
+      }
+
+      stopped = true;
+      logger.info("running agent teardowns", { count: teardowns.length });
+      while (teardowns.length > 0) {
+        const teardown = teardowns.pop();
+        try {
+          teardown?.();
+        } catch (error) {
+          logger.error("agent teardown failed", error);
+        }
+      }
+      state.values.stopped = true;
+      return context.getState();
     }
   };
 
   registerRpcExports({
     unload() {
-      logger.info("running agent teardowns", { count: teardowns.length });
-      while (teardowns.length > 0) {
-        const teardown = teardowns.pop();
-        teardown?.();
-      }
-      return context.getState();
+      return context.stop();
     }
   }, state);
 

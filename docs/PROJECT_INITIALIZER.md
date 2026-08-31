@@ -1,6 +1,6 @@
 # Project Initializer
 
-`frida-new-project` creates a new Frida 17+ TypeScript project that imports this library.
+`frida-new-project` creates either a simple Frida 17+ JavaScript project or a structured TypeScript project that imports this library. Simple mode is the default.
 
 Tool credit: nquangit.
 
@@ -27,15 +27,15 @@ node .\bin\frida-new-project.mjs D:\Work\my-agent --name my-agent
 
 ## What It Creates
 
+Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` globals, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the original `agent/config.ts` and `agent/index.ts` module workflow.
+
+Both modes create:
+
 - `package.json` with build scripts and a local `file:` link to `@cinna/frida-kit`
 - direct Frida TypeScript build dependencies; Java bridge access comes through `@cinna/frida-kit` to avoid duplicate bridge instances
 - `tsconfig.json`
 - `.gitignore`
-- `agent/config.ts`
-- `agent/index.ts`
 - `scripts/build-agent.mjs`
-- `examples/android-method-hook.ts`
-- `examples/flutter-burp.ts`
 - `docs/PROJECT_SETUP.md`
 - copied library docs under `docs/`
 - `README.md`
@@ -51,6 +51,7 @@ frida-new-project [project-dir] [options]
 Options:
 
 - `--name <name>`: package/project name. Defaults to the target directory name.
+- `--mode <simple|structured>`: select the project experience. Default is `simple`.
 - `--force`: overwrite generated files.
 - `--install`: run `npm install` after scaffolding.
 - `--no-install`: skip install. This is the default.
@@ -64,6 +65,12 @@ Create a project and install dependencies:
 
 ```powershell
 frida-new-project D:\Work\mobile-agent --name mobile-agent --install
+```
+
+Create the structured TypeScript scaffold:
+
+```powershell
+frida-new-project D:\Work\typed-agent --name typed-agent --mode structured
 ```
 
 Create files only:
@@ -99,6 +106,12 @@ Load the generated agent:
 
 ```powershell
 frida -U -f <package.name> -l dist/agent.js
+```
+
+In simple mode, build another plain JavaScript entrypoint with:
+
+```powershell
+npm run build:agent -- examples/android-method-hook.js
 ```
 
 ## Local Link Behavior
