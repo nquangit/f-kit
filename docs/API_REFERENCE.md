@@ -15,7 +15,7 @@ This reference covers the package exports and the current agent-local module.
 
 ### Simple JavaScript Facade
 
-`createSimpleApi()` creates the facade injected as the global `FridaKit` object by simple-project build wrappers. `startSimpleAgent(options?)` starts the same facade directly from a module.
+`createSimpleApi()` creates the facade injected as the lexical `FridaKit` identifier by simple-project build wrappers. `startSimpleAgent(options?)` starts the same facade directly from a module. The wrapper deliberately does not overwrite Frida CLI's potentially read-only global `Java` property.
 
 ```js
 const agent = FridaKit.start({

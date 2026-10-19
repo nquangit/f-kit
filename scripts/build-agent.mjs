@@ -89,14 +89,33 @@ async function buildLegacyJavaScript() {
 function renderLegacyBootstrap(source, virtualName) {
   return `import { Java, createSimpleApi } from ${JSON.stringify(simpleKitImport)};
 
-globalThis.Java = Java;
-globalThis.FridaKit = createSimpleApi();
+const runtimeSymbol = Symbol.for("cinna.frida-kit.legacy-runtime");
+const previousRuntimeDescriptor = Object.getOwnPropertyDescriptor(globalThis, runtimeSymbol);
+const runtime = {
+  Java,
+  FridaKit: createSimpleApi()
+};
+const wrappedSource = [
+  "(function (Java, FridaKit) {",
+  ${JSON.stringify(source)},
+  "\\n}).call(globalThis, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].Java, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].FridaKit);"
+].join("\\n");
 
 try {
-  Script.evaluate(${JSON.stringify(virtualName)}, ${JSON.stringify(source)});
+  Object.defineProperty(globalThis, runtimeSymbol, {
+    value: runtime,
+    configurable: true
+  });
+  Script.evaluate(${JSON.stringify(virtualName)}, wrappedSource);
 } catch (error) {
   console.error("Failed to evaluate legacy Frida script", error);
   throw error;
+} finally {
+  if (previousRuntimeDescriptor === undefined) {
+    delete globalThis[runtimeSymbol];
+  } else {
+    Object.defineProperty(globalThis, runtimeSymbol, previousRuntimeDescriptor);
+  }
 }
 `;
 }

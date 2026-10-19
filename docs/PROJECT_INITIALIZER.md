@@ -27,7 +27,7 @@ node .\bin\frida-new-project.mjs D:\Work\my-agent --name my-agent
 
 ## What It Creates
 
-Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` globals, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the original `agent/config.ts` and `agent/index.ts` module workflow.
+Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the original `agent/config.ts` and `agent/index.ts` module workflow.
 
 Both modes create:
 

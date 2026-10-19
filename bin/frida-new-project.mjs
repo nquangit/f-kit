@@ -351,7 +351,7 @@ frida -U -f <package.name> -l dist/agent.js
 ## Files
 
 - agent/main.js: plain JavaScript entrypoint and component configuration.
-- agent/globals.d.ts: editor completion for the injected Java and FridaKit globals.
+- agent/globals.d.ts: editor completion for the injected Java and FridaKit identifiers.
 - scripts/build-agent.mjs: release/debug/watch builder and JavaScript compatibility wrapper.
 - docs/PROJECT_SETUP.md: project-specific setup notes.
 - docs/API_REFERENCE.md: full @cinna/frida-kit API reference.
