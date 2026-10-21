@@ -65,16 +65,16 @@ npm install --save-dev D:\Me\PEN\Mobile\frida_base\cinna-frida-kit-0.1.0.tgz
 
 ## Minimal Consumer Project
 
-For the lowest-friction workflow, use the initializer's default simple mode:
+The initializer defaults to combined mode, providing the structured TypeScript workflow plus `agent/scratch.js`:
 
 ```powershell
 node .\bin\frida-new-project.mjs D:\Path\To\Another\FridaProject --name another-frida-project
 cd D:\Path\To\Another\FridaProject
 npm install
-npm run build:agent
+npm run dev -- -U -f <package.name>
 ```
 
-Edit `agent/main.js`; the generated builder injects `Java` and `FridaKit`, embeds the untouched JavaScript with a useful virtual filename, and bundles the bridge and typed components. Use `--mode structured` for the TypeScript project described below.
+Edit `agent/scratch.js` for quick experiments and keep reusable code in TypeScript modules. For the standalone JavaScript workflow, initialize with `--mode simple`; its generated builder injects `Java` and `FridaKit` into `agent/main.js`.
 
 The other project should also be a Frida TypeScript project with `frida-compile`, TypeScript, and Frida Gum types.
 
@@ -124,7 +124,7 @@ import {
   type AgentModule
 } from "@cinna/frida-kit";
 import { Java, withJava } from "@cinna/frida-kit/android";
-import { startFlutterBurp } from "@cinna/frida-kit/flutter";
+import { createFlutterBurpModule } from "@cinna/frida-kit/flutter";
 
 const logger = createLogger("other-project");
 
@@ -137,23 +137,12 @@ const androidModule: AgentModule = {
   }
 };
 
-const flutterBurpModule: AgentModule = {
-  name: "flutter-burp",
-  setup(context) {
-    const listeners = startFlutterBurp({
-      burpHost: "127.0.0.1",
-      burpPort: 8080,
-      targets: [{ host: "example.com", port: 443 }],
-      logger: context.logger
-    });
-
-    return () => {
-      for (const listener of listeners) {
-        listener.detach();
-      }
-    };
-  }
-};
+const flutterBurpModule = createFlutterBurpModule({
+  enabled: false,
+  burpHost: "127.0.0.1",
+  burpPort: 8080,
+  targets: [{ host: "example.com", port: 443 }]
+});
 
 logger.info("booting");
 

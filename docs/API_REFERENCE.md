@@ -22,13 +22,19 @@ const agent = FridaKit.start({
   name: "target-agent",
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true, includeAndroid: true },
-  detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
+  detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
+  flutterBurp: {
+    enabled: false,
+    burpHost: "127.0.0.1",
+    burpPort: 8080,
+    targets: [{ host: "example.com", port: 443 }]
+  }
 });
 
 const log = agent.createLogger("hook");
 ```
 
-`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. An explicitly supplied options object is enabled unless it contains `enabled: false`.
+`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. `flutterBurp` accepts `false` or `FlutterBurpModuleConfig`. It is disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
 
 `SimpleApi` exposes:
 
@@ -467,6 +473,21 @@ const listeners = startFlutterBurp({
 ```
 
 Return value is the installed `connect` and `getaddrinfo` listeners. Detach them in teardown when needed.
+
+### `createFlutterBurpModule(config): AgentModule`
+
+Wraps `startFlutterBurp()` as an agent lifecycle module. Set `enabled: false` to keep the configuration present without installing listeners. When enabled, `agent.stop()` detaches every listener installed by the module.
+
+```ts
+createFlutterBurpModule({
+  enabled: false,
+  burpHost: "127.0.0.1",
+  burpPort: 8080,
+  targets: [{ host: "example.com", port: 443 }]
+});
+```
+
+`FlutterBurpModuleConfig` contains the same required redirect fields as `FlutterBurpOptions`, plus optional `enabled`; its logger is supplied by the agent runner.
 
 ### `FlutterBurpOptions`
 

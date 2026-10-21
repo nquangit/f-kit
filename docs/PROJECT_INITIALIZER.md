@@ -1,6 +1,6 @@
 # Project Initializer
 
-`frida-new-project` creates either a simple Frida 17+ JavaScript project or a structured TypeScript project that imports this library. Simple mode is the default.
+`frida-new-project` creates a simple JavaScript, structured TypeScript, or combined project. Combined mode is the complete structured workflow plus one plain-JavaScript scratch file, and is the default.
 
 Tool credit: nquangit.
 
@@ -27,15 +27,16 @@ node .\bin\frida-new-project.mjs D:\Work\my-agent --name my-agent
 
 ## What It Creates
 
-Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the original `agent/config.ts` and `agent/index.ts` module workflow.
+Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the multi-file `agent/config.ts` and `agent/index.ts` workflow. Combined mode creates all structured files and adds `agent/scratch.js`, imported into the same agent lifecycle.
 
-Both modes create:
+All modes create:
 
 - `package.json` with build scripts and a local `file:` link to `@cinna/frida-kit`
 - direct Frida TypeScript build dependencies; Java bridge access comes through `@cinna/frida-kit` to avoid duplicate bridge instances
 - `tsconfig.json`
 - `.gitignore`
 - `scripts/build-agent.mjs`
+- `scripts/dev.mjs`
 - `docs/PROJECT_SETUP.md`
 - copied library docs under `docs/`
 - `README.md`
@@ -51,7 +52,7 @@ frida-new-project [project-dir] [options]
 Options:
 
 - `--name <name>`: package/project name. Defaults to the target directory name.
-- `--mode <simple|structured>`: select the project experience. Default is `simple`.
+- `--mode <simple|structured|combined>`: select the project experience. Default is `combined`.
 - `--force`: overwrite generated files.
 - `--install`: run `npm install` after scaffolding.
 - `--no-install`: skip install. This is the default.
@@ -71,6 +72,12 @@ Create the structured TypeScript scaffold:
 
 ```powershell
 frida-new-project D:\Work\typed-agent --name typed-agent --mode structured
+```
+
+Create structured TypeScript plus one JavaScript scratch file:
+
+```powershell
+frida-new-project D:\Work\combined-agent --name combined-agent --mode combined
 ```
 
 Create files only:
@@ -101,6 +108,19 @@ npm run typecheck
 npm run build:agent
 npm run build:agent:debug
 ```
+
+For development, pass any normal Frida arguments after `--`:
+
+```powershell
+npm run dev -- -U -f <package.name>
+npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
+```
+
+Arguments are not parsed or filtered by the dev runner. Structured and combined mode load `agent/index.ts` directly so Frida 17 compiles and watches its dependency graph. Simple mode performs an initial debug build, watches `agent/main.js`, and loads `dist/agent.debug.js` with Frida auto-reload.
+
+Extra options such as `--runtime=v8`, `-H`, `-O`, additional `-l`, and `-e` remain available. Passing Frida's own `--no-auto-reload` option intentionally disables reload.
+
+Direct `.ts` loading is an official Frida 17 REPL feature powered by `frida.Compiler`; see the [Frida bridges guide](https://frida.re/docs/bridges/) and [Frida 17 release notes](https://frida.re/news/2025/05/17/frida-17-0-0-released/).
 
 Load the generated agent:
 

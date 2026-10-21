@@ -14,6 +14,10 @@ import {
   type LoggerOptions
 } from "./core/logger.js";
 import type { JsonValue } from "./core/serialization.js";
+import {
+  createFlutterBurpModule,
+  type FlutterBurpModuleConfig
+} from "./flutter/index.js";
 
 export interface SimpleLoggingOptions extends LoggerOptions {
   enabled?: boolean;
@@ -24,6 +28,7 @@ export interface SimpleAgentOptions {
   logging?: boolean | SimpleLoggingOptions;
   analyzer?: boolean | PassiveAnalysisConfig;
   detectionHooks?: boolean | DetectionHooksConfig;
+  flutterBurp?: false | FlutterBurpModuleConfig;
   runtime?: Record<string, unknown>;
 }
 
@@ -48,6 +53,13 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
   const logging = resolveLoggingOptions(options.logging);
   const analyzer = resolveComponent(options.analyzer, false);
   const detectionHooks = resolveComponent(options.detectionHooks, false);
+  const flutterBurp = options.flutterBurp === false || options.flutterBurp === undefined
+    ? { ...defaultFlutterBurpConfig, enabled: false }
+    : {
+        ...defaultFlutterBurpConfig,
+        ...options.flutterBurp,
+        enabled: options.flutterBurp.enabled ?? true
+      };
 
   configureLogger({
     level: logging.level,
@@ -68,7 +80,8 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
     }
   }, [
     createPassiveAnalysisModule(analyzer),
-    createDetectionHooksModule(detectionHooks)
+    createDetectionHooksModule(detectionHooks),
+    createFlutterBurpModule(flutterBurp)
   ]);
 
   return {
@@ -85,6 +98,13 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
     }
   };
 }
+
+const defaultFlutterBurpConfig: FlutterBurpModuleConfig = {
+  enabled: false,
+  burpHost: "127.0.0.1",
+  burpPort: 8080,
+  targets: []
+};
 
 export function createSimpleApi(): SimpleApi {
   let activeAgent: SimpleAgent | null = null;

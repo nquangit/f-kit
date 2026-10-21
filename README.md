@@ -1,6 +1,6 @@
 # Cinna Frida Kit
 
-Reusable Frida 17+ TypeScript helpers plus simple JavaScript and structured TypeScript agent scaffolds.
+Reusable Frida 17+ TypeScript helpers with simple JavaScript, structured TypeScript, and combined project scaffolds.
 
 This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@cinna/frida-kit`, then import only the helpers you need.
 
@@ -41,24 +41,50 @@ Run directly from this repository:
 node .\bin\frida-new-project.mjs D:\Work\new-frida-agent --name new-frida-agent
 ```
 
-The initializer defaults to simple JavaScript mode. It creates an `agent/main.js` where existing Frida scripts can be pasted without imports or TypeScript conversion. The build wrapper injects `Java` and a `FridaKit` facade:
+The initializer defaults to combined mode: the full structured TypeScript scaffold plus one `agent/scratch.js` file for quick JavaScript experiments.
+
+Use simple JavaScript mode explicitly when you want only `agent/main.js`. Its build wrapper injects `Java` and a `FridaKit` facade:
+
+```powershell
+node .\bin\frida-new-project.mjs D:\Work\simple-agent --mode simple
+```
 
 ```js
 const agent = FridaKit.start({
   name: "my-agent",
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true },
-  detectionHooks: { enabled: false }
+  detectionHooks: { enabled: false },
+  flutterBurp: {
+    enabled: false,
+    burpHost: "127.0.0.1",
+    burpPort: 8080,
+    targets: [{ host: "example.com", port: 443 }]
+  }
 });
 
 const log = agent.createLogger("main");
 ```
 
-Use the original module-oriented scaffold when needed:
+Use the module-oriented TypeScript scaffold when needed:
 
 ```powershell
 node .\bin\frida-new-project.mjs D:\Work\typed-agent --mode structured
 ```
+
+You can also select combined explicitly:
+
+```powershell
+node .\bin\frida-new-project.mjs D:\Work\combined-agent --mode combined
+```
+
+Every generated mode includes a development command. Everything after `--` is passed directly to Frida:
+
+```powershell
+npm run dev -- -U -f <package.name> --runtime=v8
+```
+
+Structured and combined mode use Frida 17's direct TypeScript compiler/watch support. Simple mode automatically watches and rebuilds its compatibility bundle.
 
 Or register the command globally for local development:
 
@@ -72,7 +98,7 @@ frida-new-project D:\Work\new-frida-agent --install
 ```ts
 import { Java, createLogger, runAgent, type AgentModule } from "@cinna/frida-kit";
 import { withJava } from "@cinna/frida-kit/android";
-import { startFlutterBurp } from "@cinna/frida-kit/flutter";
+import { createFlutterBurpModule, startFlutterBurp } from "@cinna/frida-kit/flutter";
 import { attachExport } from "@cinna/frida-kit/native";
 import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 ```

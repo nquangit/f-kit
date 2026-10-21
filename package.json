@@ -40,6 +40,7 @@
     "src",
     "agent",
     "bin",
+    "scripts",
     "examples",
     "docs",
     "README.md"
@@ -49,6 +50,7 @@
     "build:lib": "tsc -p tsconfig.lib.json",
     "build:agent": "node scripts/build-agent.mjs release",
     "build:agent:debug": "node scripts/build-agent.mjs debug",
+    "dev": "node scripts/dev.mjs",
     "prewatch": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\"",
     "watch": "node scripts/build-agent.mjs watch"
   },

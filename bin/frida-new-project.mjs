@@ -40,7 +40,11 @@ if (options.mode === "simple") {
   await writeTextFile(path.join(targetDir, "examples", "android-method-hook.js"), renderSimpleAndroidExample(), options.force);
 } else {
   await writeTextFile(path.join(targetDir, "agent", "config.ts"), renderAgentConfig(projectName), options.force);
-  await writeTextFile(path.join(targetDir, "agent", "index.ts"), renderAgentIndex(), options.force);
+  await writeTextFile(path.join(targetDir, "agent", "index.ts"), renderAgentIndex(options.mode), options.force);
+  await writeTextFile(path.join(targetDir, "agent", "globals.d.ts"), renderStructuredGlobals(), options.force);
+  if (options.mode === "combined") {
+    await writeTextFile(path.join(targetDir, "agent", "scratch.js"), renderScratchAgent(), options.force);
+  }
   await writeTextFile(path.join(targetDir, "examples", "android-method-hook.ts"), renderAndroidExample(), options.force);
   await writeTextFile(path.join(targetDir, "examples", "flutter-burp.ts"), renderFlutterExample(), options.force);
 }
@@ -48,6 +52,11 @@ if (options.mode === "simple") {
 await writeTextFile(
   path.join(targetDir, "scripts", "build-agent.mjs"),
   await renderBuildAgentScript(options.mode),
+  options.force
+);
+await writeTextFile(
+  path.join(targetDir, "scripts", "dev.mjs"),
+  await renderDevScript(options.mode),
   options.force
 );
 await writeTextFile(
@@ -72,7 +81,7 @@ function parseArgs(args) {
     help: false,
     link: "file",
     kitPath: null,
-    mode: "simple"
+    mode: "combined"
   };
 
   for (let index = 0; index < args.length; index += 1) {
@@ -130,8 +139,8 @@ function parseLinkMode(value) {
 }
 
 function parseMode(value) {
-  if (value !== "simple" && value !== "structured") {
-    throw new Error("--mode must be either simple or structured");
+  if (value !== "simple" && value !== "structured" && value !== "combined") {
+    throw new Error("--mode must be simple, structured, or combined");
   }
   return value;
 }
@@ -185,6 +194,7 @@ function createPackageJson(name, kitRoot, linkMode) {
       typecheck: "tsc -p tsconfig.json --noEmit",
       "build:agent": "node scripts/build-agent.mjs release",
       "build:agent:debug": "node scripts/build-agent.mjs debug",
+      dev: "node scripts/dev.mjs",
       watch: "node scripts/build-agent.mjs watch"
     },
     devDependencies
@@ -294,7 +304,7 @@ function runNpmInstall(projectDir) {
 }
 
 function renderTsconfig(mode) {
-  const simple = mode === "simple";
+  const includesJavaScript = mode === "simple" || mode === "combined";
   return `${JSON.stringify({
     compilerOptions: {
       target: "ES2022",
@@ -308,9 +318,10 @@ function renderTsconfig(mode) {
       esModuleInterop: true,
       forceConsistentCasingInFileNames: true,
       isolatedModules: true,
-      ...(simple ? { allowJs: true, checkJs: false } : {})
+      ...(includesJavaScript ? { allowJs: true, checkJs: false } : {}),
+      ...(mode === "combined" ? { rootDir: ".", outDir: ".frida-build/types" } : {})
     },
-    include: simple
+    include: includesJavaScript
       ? ["agent/**/*", "examples/**/*"]
       : ["agent/**/*.ts", "examples/**/*.ts"],
     exclude: ["node_modules", "dist", "lib"]
@@ -334,6 +345,14 @@ npm install
 npm run typecheck
 npm run build:agent
 npm run build:agent:debug
+~~~
+
+## Develop
+
+Pass any Frida arguments after --. The simple-mode dev runner rebuilds the compatibility bundle and Frida reloads it automatically:
+
+~~~powershell
+npm run dev -- -U -f <package.name>
 ~~~
 
 Build a different JavaScript file with the same compatibility wrapper:
@@ -360,6 +379,40 @@ For the advanced module-oriented scaffold, initialize with --mode structured.
 `;
   }
 
+  if (mode === "combined") {
+    return `# ${name}
+
+Frida 17+ combined project initialized by \`@cinna/frida-kit\`: the full structured TypeScript agent plus one plain JavaScript scratch file.
+
+## Develop
+
+Frida 17 compiles the TypeScript entrypoint directly and automatically reloads imported TypeScript and JavaScript dependencies. Every argument after \`--\` is forwarded unchanged to Frida:
+
+\`\`\`powershell
+npm install
+npm run dev -- -U -f <package.name>
+\`\`\`
+
+Use \`agent/config.ts\` and \`agent/modules/\` for reusable structured code. Paste temporary JavaScript into \`agent/scratch.js\`; it is imported by the same agent and can optionally return a teardown function.
+
+## Production Build
+
+\`\`\`powershell
+npm run typecheck
+npm run build:agent
+frida -U -f <package.name> -l dist/agent.js
+\`\`\`
+
+## Files
+
+- \`agent/config.ts\`: project config and target values.
+- \`agent/index.ts\`: structured entrypoint and module composition.
+- \`agent/scratch.js\`: the single plain-JavaScript scratch area.
+- \`scripts/dev.mjs\`: direct TypeScript runner with Frida argument passthrough.
+- \`scripts/build-agent.mjs\`: production/debug bundler.
+`;
+  }
+
   return `# ${name}
 
 Frida 17+ TypeScript project initialized by \`@cinna/frida-kit\`.
@@ -371,6 +424,14 @@ npm install
 npm run typecheck
 npm run build:agent
 npm run build:agent:debug
+\`\`\`
+
+## Develop
+
+Frida 17 compiles the TypeScript entrypoint directly. Every argument after \`--\` is forwarded unchanged:
+
+\`\`\`powershell
+npm run dev -- -U -f <package.name>
 \`\`\`
 
 ## Load
@@ -400,22 +461,15 @@ function renderAgentConfig(name) {
   LogLevel,
   type AgentConfig,
   type DetectionHooksConfig,
-  type FlutterBurpTarget,
+  type FlutterBurpModuleConfig,
   type PassiveAnalysisConfig
 } from "@cinna/frida-kit";
-
-export interface FlutterBurpProjectConfig {
-  enabled: boolean;
-  burpHost: string;
-  burpPort: number;
-  targets: FlutterBurpTarget[];
-}
 
 export interface ProjectConfig {
   agent: AgentConfig;
   passiveAnalysis: PassiveAnalysisConfig;
   detectionHooks: DetectionHooksConfig;
-  flutterBurp: FlutterBurpProjectConfig;
+  flutterBurp: FlutterBurpModuleConfig;
 }
 
 export const projectConfig: ProjectConfig = {
@@ -459,19 +513,45 @@ export const projectConfig: ProjectConfig = {
 `;
 }
 
-function renderAgentIndex() {
-  return `import {
+function renderAgentIndex(mode) {
+  const combinedImports = mode === "combined"
+    ? `  createLogger,\n`
+    : "";
+  const scratchImport = mode === "combined"
+    ? `import { runScratch } from "./scratch.js";\n`
+    : "";
+  const runStatement = mode === "combined"
+    ? `const context = runAgent(projectConfig.agent, modules);
+
+try {
+  const teardown = runScratch({
+    Java,
+    agent: context,
+    log: createLogger(\`${"${context.config.name}"}:scratch\`)
+  });
+  if (typeof teardown === "function") {
+    context.addTeardown(teardown);
+  }
+} catch (error) {
+  context.logger.error("scratch script failed", error);
+}`
+    : "runAgent(projectConfig.agent, modules);";
+
+  return `/// <reference path="./globals.d.ts" />
+
+import {
   Java,
   createDetectionHooksModule,
+${combinedImports}  createFlutterBurpModule,
   createPassiveAnalysisModule,
   getRuntimeInfo,
   runAgent,
-  startFlutterBurp,
   withJava,
   type AgentContext,
   type AgentModule
 } from "@cinna/frida-kit";
 import { projectConfig } from "./config.js";
+${scratchImport}
 
 const runtimeModule: AgentModule = {
   name: "runtime-info",
@@ -502,34 +582,16 @@ const androidModule: AgentModule = {
 
 const passiveAnalysisModule = createPassiveAnalysisModule(projectConfig.passiveAnalysis);
 const detectionHooksModule = createDetectionHooksModule(projectConfig.detectionHooks);
-
-const flutterBurpModule: AgentModule = {
-  name: "flutter-burp",
-  enabled: projectConfig.flutterBurp.enabled,
-  setup(context: AgentContext) {
-    const listeners = startFlutterBurp({
-      burpHost: projectConfig.flutterBurp.burpHost,
-      burpPort: projectConfig.flutterBurp.burpPort,
-      targets: projectConfig.flutterBurp.targets,
-      logger: context.logger
-    });
-
-    return () => {
-      for (const listener of listeners) {
-        listener.detach();
-      }
-      context.logger.info("Flutter Burp listeners detached", { count: listeners.length });
-    };
-  }
-};
-
-runAgent(projectConfig.agent, [
+const flutterBurpModule = createFlutterBurpModule(projectConfig.flutterBurp);
+const modules: AgentModule[] = [
   runtimeModule,
   androidModule,
   passiveAnalysisModule,
   detectionHooksModule,
   flutterBurpModule
-]);
+];
+
+${runStatement}
 `;
 }
 
@@ -547,6 +609,17 @@ async function renderBuildAgentScript(mode) {
       'const simpleKitImport = "../src/index.js";',
       'const simpleKitImport = "@cinna/frida-kit";'
     );
+}
+
+async function renderDevScript(mode) {
+  const sourcePath = path.join(packageRoot, "scripts", "dev.mjs");
+  const source = await readFile(sourcePath, "utf8");
+  const strategy = mode === "simple" ? "bundle" : "direct";
+
+  return source.replace(
+    'const devStrategy = "direct";',
+    `const devStrategy = ${JSON.stringify(strategy)};`
+  );
 }
 
 function renderSimpleAgent(name) {
@@ -578,6 +651,14 @@ function renderSimpleAgent(name) {
     debugger: true,
     ssl: true
   },
+  flutterBurp: {
+    enabled: false,
+    burpHost: "127.0.0.1",
+    burpPort: 8080,
+    targets: [
+      { host: "example.com", port: 443 }
+    ]
+  },
   runtime: {
     project: "${name}"
   }
@@ -597,6 +678,40 @@ function renderSimpleGlobals() {
 declare global {
   const Java: typeof import("@cinna/frida-kit").Java;
   const FridaKit: import("@cinna/frida-kit").SimpleApi;
+}
+`;
+}
+
+function renderStructuredGlobals() {
+  return `export {};
+
+declare global {
+  const console: {
+    log(...values: unknown[]): void;
+    info(...values: unknown[]): void;
+    warn(...values: unknown[]): void;
+    error(...values: unknown[]): void;
+  };
+}
+`;
+}
+
+function renderScratchAgent() {
+  return `// This is the one plain-JavaScript scratch area in combined mode.
+// Paste quick Frida experiments inside runScratch(). Keep reusable code in
+// structured TypeScript modules and import those modules from agent/index.ts.
+
+export function runScratch({ Java, agent, log }) {
+  log.info("combined JavaScript scratch ready");
+
+  // Existing snippets can be pasted here, for example:
+  // Java.perform(function () {
+  //   const Target = Java.use("com.example.Target");
+  //   log.info("Target loaded", { className: Target.$className });
+  // });
+
+  // Optionally return a function; agent.stop() will call it during teardown.
+  return undefined;
 }
 `;
 }
@@ -671,7 +786,13 @@ npm run build:agent
 frida -U -f <package.name> -l dist/agent.js
 ~~~
 
-Use npm run build:agent:debug for embedded source maps and npm run watch while editing. To build another plain JavaScript file:
+For edit-run development, pass all normal Frida arguments after --. The runner builds once, watches agent/main.js, and Frida auto-reloads dist/agent.debug.js:
+
+~~~powershell
+npm run dev -- -U -f <package.name>
+~~~
+
+Use npm run build:agent:debug for embedded source maps. To build another plain JavaScript file:
 
 ~~~powershell
 npm run build:agent -- examples/android-method-hook.js
@@ -684,7 +805,13 @@ const agent = FridaKit.start({
   name: "${name}-agent",
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true, includeAndroid: true },
-  detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
+  detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
+  flutterBurp: {
+    enabled: false,
+    burpHost: "127.0.0.1",
+    burpPort: 8080,
+    targets: [{ host: "example.com", port: 443 }]
+  }
 });
 
 const log = agent.createLogger("my-hook");
@@ -717,6 +844,37 @@ npm run build:agent
 `;
   }
 
+  if (mode === "combined") {
+    return `# ${name} Project Setup
+
+This project was initialized in combined mode: it has the same structured, multi-file TypeScript architecture as structured mode, plus exactly one plain JavaScript scratch file at \`agent/scratch.js\`.
+
+## Fast Development
+
+Frida 17 compiles \`agent/index.ts\` directly. It watches the imported dependency graph, including \`agent/scratch.js\`, and reloads when a dependency changes. All arguments after \`--\` are forwarded unchanged to Frida:
+
+\`\`\`powershell
+npm install
+npm run dev -- -U -f <package.name>
+npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
+\`\`\`
+
+Use \`agent/config.ts\` for logging, analysis, detection-hook, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+
+## Production Bundle
+
+\`\`\`powershell
+npm run typecheck
+npm run build:agent
+frida -U -f <package.name> -l dist/agent.js
+\`\`\`
+
+## Library Link
+
+The generated package links \`@cinna/frida-kit\` from \`${kitRoot}\`. After changing the kit, run \`npm run build:lib\` there before rebuilding this project.
+`;
+  }
+
   return `# ${name} Project Setup
 
 This project was initialized by \`frida-new-project\`.
@@ -728,6 +886,14 @@ npm install
 npm run typecheck
 npm run build:agent
 npm run build:agent:debug
+\`\`\`
+
+## Fast Development
+
+Frida 17 compiles and watches \`agent/index.ts\` directly. Every argument after \`--\` is forwarded unchanged:
+
+\`\`\`powershell
+npm run dev -- -U -f <package.name>
 \`\`\`
 
 ## Load
@@ -826,7 +992,7 @@ function printSummary(projectDir, name, kitRoot, initOptions) {
     console.log(`  cd ${projectDir}`);
     console.log("  npm install");
     console.log("  npm run typecheck");
-    console.log("  npm run build:agent");
+    console.log("  npm run dev -- -U -f <package.name>");
   }
 }
 
@@ -845,7 +1011,7 @@ function printHelp() {
 
 Options:
   --name <name>       Package/project name. Defaults to target directory name.
-  --mode <mode>       Project mode: simple or structured. Default: simple.
+  --mode <mode>       Project mode: simple, structured, or combined. Default: combined.
   --force             Overwrite generated files instead of keeping existing files.
   --install           Run npm install after files are generated.
   --no-install        Do not run npm install. This is the default.
@@ -856,6 +1022,7 @@ Options:
 Examples:
   frida-new-project D:\\Work\\mobile-agent --name mobile-agent
   frida-new-project D:\\Work\\typed-agent --mode structured
+  frida-new-project D:\\Work\\combined-agent --mode combined
   frida-new-project . --install
   frida-new-project D:\\Work\\agent --force --kit-path D:\\Me\\PEN\\Mobile\\frida_base
 `);
