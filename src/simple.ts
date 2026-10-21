@@ -7,7 +7,11 @@ import {
 import {
   Java,
   createAndroidCertRepinningModule,
-  type AndroidCertRepinningConfig
+  createAndroidRootBypassModule,
+  createAndroidSslPinningBypassModule,
+  type AndroidCertRepinningConfig,
+  type AndroidRootBypassConfig,
+  type AndroidSslPinningBypassConfig
 } from "./android/index.js";
 import { runAgent, type AgentContext } from "./core/agent.js";
 import {
@@ -33,6 +37,8 @@ export interface SimpleAgentOptions {
   analyzer?: boolean | PassiveAnalysisConfig;
   detectionHooks?: boolean | DetectionHooksConfig;
   certRepinning?: false | AndroidCertRepinningConfig;
+  sslPinningBypass?: false | AndroidSslPinningBypassConfig;
+  rootBypass?: false | AndroidRootBypassConfig;
   flutterBurp?: false | FlutterBurpModuleConfig;
   runtime?: Record<string, unknown>;
 }
@@ -65,6 +71,20 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
         ...options.certRepinning,
         enabled: options.certRepinning.enabled ?? true
       };
+  const sslPinningBypass = options.sslPinningBypass === false || options.sslPinningBypass === undefined
+    ? { ...defaultSslPinningBypassConfig, enabled: false }
+    : {
+        ...defaultSslPinningBypassConfig,
+        ...options.sslPinningBypass,
+        enabled: options.sslPinningBypass.enabled ?? true
+      };
+  const rootBypass = options.rootBypass === false || options.rootBypass === undefined
+    ? { ...defaultRootBypassConfig, enabled: false }
+    : {
+        ...defaultRootBypassConfig,
+        ...options.rootBypass,
+        enabled: options.rootBypass.enabled ?? true
+      };
   const flutterBurp = options.flutterBurp === false || options.flutterBurp === undefined
     ? { ...defaultFlutterBurpConfig, enabled: false }
     : {
@@ -93,7 +113,9 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
   }, [
     createPassiveAnalysisModule(analyzer),
     createDetectionHooksModule(detectionHooks),
+    createAndroidRootBypassModule(rootBypass),
     createAndroidCertRepinningModule(certRepinning),
+    createAndroidSslPinningBypassModule(sslPinningBypass),
     createFlutterBurpModule(flutterBurp)
   ]);
 
@@ -117,6 +139,22 @@ const defaultCertRepinningConfig: AndroidCertRepinningConfig = {
   certificatePath: "/data/local/tmp/cert-der.crt",
   delayMs: 0,
   certificateAlias: "ca"
+};
+
+const defaultSslPinningBypassConfig: AndroidSslPinningBypassConfig = {
+  enabled: false,
+  delayMs: 0,
+  trustAllSslContext: true,
+  libraryHooks: true,
+  webViewHooks: true,
+  dynamicFallback: false
+};
+
+const defaultRootBypassConfig: AndroidRootBypassConfig = {
+  enabled: false,
+  delayMs: 0,
+  javaHooks: true,
+  nativeHooks: true
 };
 
 const defaultFlutterBurpConfig: FlutterBurpModuleConfig = {

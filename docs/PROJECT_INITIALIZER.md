@@ -44,7 +44,7 @@ All modes create:
 
 Existing files are kept by default. Use `--force` to overwrite generated files.
 
-Generated simple, structured, and combined agents include disabled Android certificate re-pinning configuration. Set `certRepinning.enabled` to `true` and point `certificatePath` at a CA certificate that the target application process can read. The hook changes future Java `SSLContext.init()` calls; it is not a universal bypass for native or library-specific TLS stacks.
+Generated simple, structured, and combined agents include disabled Android root bypass, certificate re-pinning, and broad Java SSL-pinning bypass configuration. Set `certRepinning.enabled` to `true` and point `certificatePath` at a readable target-device CA when you want re-pinning. Alternatively set `sslPinningBypass.enabled` to `true` to install trust-all and common library hooks. Do not enable both TLS strategies together. The heuristic `dynamicFallback` remains off unless explicitly enabled.
 
 ## Usage
 

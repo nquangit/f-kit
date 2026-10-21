@@ -23,9 +23,17 @@ const agent = FridaKit.start({
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true, includeAndroid: true },
   detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
+  rootBypass: { enabled: false, javaHooks: true, nativeHooks: true },
   certRepinning: {
     enabled: false,
     certificatePath: "/data/local/tmp/cert-der.crt"
+  },
+  sslPinningBypass: {
+    enabled: false,
+    trustAllSslContext: true,
+    libraryHooks: true,
+    webViewHooks: true,
+    dynamicFallback: false
   },
   flutterBurp: {
     enabled: false,
@@ -38,7 +46,7 @@ const agent = FridaKit.start({
 const log = agent.createLogger("hook");
 ```
 
-`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. `certRepinning` and `flutterBurp` accept `false` or their module config. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
+`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. `rootBypass`, `certRepinning`, `sslPinningBypass`, and `flutterBurp` accept `false` or their module config. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
 
 `SimpleApi` exposes:
 
@@ -395,6 +403,66 @@ interface AndroidCertRepinningConfig {
   certificatePath: string;
   delayMs?: number;
   certificateAlias?: string;
+}
+```
+
+### `createAndroidSslPinningBypassModule(config): AgentModule`
+
+Installs a trust-all `SSLContext` hook and optional hooks for OkHttp, TrustKit, Conscrypt, legacy HTTP clients, WebView, Cordova, Cronet, and common Flutter pinning plugins. All owned Java implementations are restored by `agent.stop()`.
+
+```ts
+createAndroidSslPinningBypassModule({
+  enabled: true,
+  trustAllSslContext: true,
+  libraryHooks: true,
+  webViewHooks: true,
+  dynamicFallback: false
+});
+```
+
+`dynamicFallback` hooks methods discovered from an `SSLPeerUnverifiedException` stack and guesses a successful return value. It is intentionally disabled by default because this heuristic can change unrelated behavior or return an invalid value. Do not enable this module together with certificate re-pinning: both own `SSLContext.init()` and represent different trust strategies.
+
+```ts
+interface AndroidSslPinningBypassConfig {
+  enabled?: boolean;
+  delayMs?: number;
+  trustAllSslContext?: boolean;
+  libraryHooks?: boolean;
+  webViewHooks?: boolean;
+  dynamicFallback?: boolean;
+}
+```
+
+The generated trust-manager Java class cannot be unloaded from the VM, but after `agent.stop()` no installed hook refers to it and it no longer changes application behavior.
+
+### `createAndroidRootBypassModule(config): AgentModule`
+
+Hides configured root packages, binaries, build tags, and system properties; replaces root-related `Runtime.exec`, `ProcessBuilder`, and libc `system` calls; and hides matching paths passed to libc `fopen`. Java hooks and native listeners are restored/detached by `agent.stop()`.
+
+```ts
+createAndroidRootBypassModule({
+  enabled: true,
+  javaHooks: true,
+  nativeHooks: true,
+  packages: ["com.example.root.manager"],
+  binaries: ["su", "magisk"],
+  properties: { "ro.debuggable": "0" }
+});
+```
+
+The lists supplied in `packages` and `binaries` replace the built-in lists; `properties` extends or overrides the built-in safe values.
+
+```ts
+interface AndroidRootBypassConfig {
+  enabled?: boolean;
+  delayMs?: number;
+  javaHooks?: boolean;
+  nativeHooks?: boolean;
+  packages?: string[];
+  binaries?: string[];
+  properties?: Record<string, string>;
+  replacementPackage?: string;
+  replacementCommand?: string;
 }
 ```
 

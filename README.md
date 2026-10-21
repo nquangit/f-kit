@@ -55,9 +55,14 @@ const agent = FridaKit.start({
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true },
   detectionHooks: { enabled: false },
+  rootBypass: { enabled: false },
   certRepinning: {
     enabled: false,
     certificatePath: "/data/local/tmp/cert-der.crt"
+  },
+  sslPinningBypass: {
+    enabled: false,
+    dynamicFallback: false
   },
   flutterBurp: {
     enabled: false,
@@ -103,6 +108,8 @@ frida-new-project D:\Work\new-frida-agent --install
 import {
   Java,
   createAndroidCertRepinningModule,
+  createAndroidRootBypassModule,
+  createAndroidSslPinningBypassModule,
   createLogger,
   runAgent,
   type AgentModule
@@ -118,7 +125,8 @@ import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 - Library internals remain strict TypeScript. Simple projects support old JavaScript-style Frida scripts through the generated compatibility wrapper.
 - Android bridge usage is explicit, but consumer projects should import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers, so `withJava()` and `Java.use()` share one bridge instance.
 - Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value blocks.
-- `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks, Android certificate re-pinning, and Flutter/Burp components.
+- `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks, root bypass, CA re-pinning, broad Java SSL-pinning bypass, and Flutter/Burp components.
+- `certRepinning` and `sslPinningBypass` are alternative TLS strategies. Enable one, not both.
 - Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.
 
 

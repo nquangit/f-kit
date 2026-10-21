@@ -336,7 +336,7 @@ Frida 17+ JavaScript project initialized by @cinna/frida-kit in simple mode.
 
 ## Start Here
 
-Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, detection hooks, certificate re-pinning, and Flutter/Burp in code.
+Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, detection hooks, root bypass, TLS helpers, and Flutter/Burp in code.
 
 ## Build
 
@@ -462,6 +462,8 @@ function renderAgentConfig(name) {
   return `import {
   LogLevel,
   type AndroidCertRepinningConfig,
+  type AndroidRootBypassConfig,
+  type AndroidSslPinningBypassConfig,
   type AgentConfig,
   type DetectionHooksConfig,
   type FlutterBurpModuleConfig,
@@ -472,7 +474,9 @@ export interface ProjectConfig {
   agent: AgentConfig;
   passiveAnalysis: PassiveAnalysisConfig;
   detectionHooks: DetectionHooksConfig;
+  rootBypass: AndroidRootBypassConfig;
   certRepinning: AndroidCertRepinningConfig;
+  sslPinningBypass: AndroidSslPinningBypassConfig;
   flutterBurp: FlutterBurpModuleConfig;
 }
 
@@ -505,11 +509,25 @@ export const projectConfig: ProjectConfig = {
     debugger: true,
     ssl: true
   },
+  rootBypass: {
+    enabled: false,
+    delayMs: 0,
+    javaHooks: true,
+    nativeHooks: true
+  },
   certRepinning: {
     enabled: false,
     certificatePath: "/data/local/tmp/cert-der.crt",
     delayMs: 0,
     certificateAlias: "ca"
+  },
+  sslPinningBypass: {
+    enabled: false,
+    delayMs: 0,
+    trustAllSslContext: true,
+    libraryHooks: true,
+    webViewHooks: true,
+    dynamicFallback: false
   },
   flutterBurp: {
     enabled: false,
@@ -552,6 +570,8 @@ try {
 import {
   Java,
   createAndroidCertRepinningModule,
+  createAndroidRootBypassModule,
+  createAndroidSslPinningBypassModule,
   createDetectionHooksModule,
 ${combinedImports}  createFlutterBurpModule,
   createPassiveAnalysisModule,
@@ -593,14 +613,18 @@ const androidModule: AgentModule = {
 
 const passiveAnalysisModule = createPassiveAnalysisModule(projectConfig.passiveAnalysis);
 const detectionHooksModule = createDetectionHooksModule(projectConfig.detectionHooks);
+const rootBypassModule = createAndroidRootBypassModule(projectConfig.rootBypass);
 const certRepinningModule = createAndroidCertRepinningModule(projectConfig.certRepinning);
+const sslPinningBypassModule = createAndroidSslPinningBypassModule(projectConfig.sslPinningBypass);
 const flutterBurpModule = createFlutterBurpModule(projectConfig.flutterBurp);
 const modules: AgentModule[] = [
   runtimeModule,
   androidModule,
   passiveAnalysisModule,
   detectionHooksModule,
+  rootBypassModule,
   certRepinningModule,
+  sslPinningBypassModule,
   flutterBurpModule
 ];
 
@@ -664,11 +688,25 @@ function renderSimpleAgent(name) {
     debugger: true,
     ssl: true
   },
+  rootBypass: {
+    enabled: false,
+    delayMs: 0,
+    javaHooks: true,
+    nativeHooks: true
+  },
   certRepinning: {
     enabled: false,
     certificatePath: "/data/local/tmp/cert-der.crt",
     delayMs: 0,
     certificateAlias: "ca"
+  },
+  sslPinningBypass: {
+    enabled: false,
+    delayMs: 0,
+    trustAllSslContext: true,
+    libraryHooks: true,
+    webViewHooks: true,
+    dynamicFallback: false
   },
   flutterBurp: {
     enabled: false,
@@ -827,9 +865,14 @@ const agent = FridaKit.start({
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true, includeAndroid: true },
   detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
+  rootBypass: { enabled: false, javaHooks: true, nativeHooks: true },
   certRepinning: {
     enabled: false,
     certificatePath: "/data/local/tmp/cert-der.crt"
+  },
+  sslPinningBypass: {
+    enabled: false,
+    dynamicFallback: false
   },
   flutterBurp: {
     enabled: false,
@@ -842,7 +885,7 @@ const agent = FridaKit.start({
 const log = agent.createLogger("my-hook");
 ~~~
 
-logging defaults to enabled. The analyzer, detection hooks, certificate re-pinning, and Flutter Burp default to disabled when omitted. Set certRepinning.enabled to true after copying a readable CA certificate to certRepinning.certificatePath on the target device.
+logging defaults to enabled. The analyzer, detection hooks, root bypass, TLS helpers, and Flutter Burp default to disabled when omitted. Use either certRepinning or sslPinningBypass, not both. The dynamic SSL fallback remains disabled unless explicitly enabled.
 
 The passive analyzer collects and logs information but does not change app behavior. Detection hooks are observe-only, call original implementations, and restore the Java overloads they still own when agent.stop() runs.
 
@@ -884,7 +927,7 @@ npm run dev -- -U -f <package.name>
 npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
 \`\`\`
 
-Use \`agent/config.ts\` for logging, analysis, detection-hook, certificate re-pinning, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+Use \`agent/config.ts\` for logging, analysis, detection-hook, root-bypass, TLS, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
 
 Certificate re-pinning is disabled by default. Its \`certificatePath\` is on the target device and must be readable by the app process. It affects future Java \`SSLContext.init()\` calls, not native/Flutter TLS or every library-specific pinning implementation.
 
@@ -937,6 +980,8 @@ The generated agent enables \`projectConfig.passiveAnalysis\` by default. It log
 
 \`projectConfig.certRepinning\` is also disabled by default. When enabled, it loads the configured CA certificate from the target device and supplies its TrustManager to future Java \`SSLContext.init()\` calls. The app process must be able to read the configured path.
 
+\`projectConfig.rootBypass\` and \`projectConfig.sslPinningBypass\` are disabled by default. Root bypass manages both Java and native checks. SSL bypass covers common Java libraries; keep its heuristic \`dynamicFallback\` off unless static hooks are insufficient. Use either SSL bypass or certificate re-pinning, not both.
+
 ## Android Bridge Imports
 
 When using kit helpers like \`withJava()\`, import \`Java\` from \`@cinna/frida-kit\` or \`@cinna/frida-kit/android\`. Avoid importing \`Java\` directly from \`frida-java-bridge\` in generated project modules, because that can create a second bridge instance whose class loader is not initialized.
@@ -960,17 +1005,19 @@ npm run build:agent
 
 ## Configure
 
-Edit \`agent/config.ts\` for target-specific values. Passive analysis is enabled by default; detection hooks, certificate re-pinning, and Flutter Burp are disabled by default:
+Edit \`agent/config.ts\` for target-specific values. Passive analysis is enabled by default; detection hooks, bypass modules, certificate re-pinning, and Flutter Burp are disabled by default:
 
 \`\`\`ts
 passiveAnalysis: { enabled: true }
 detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
+rootBypass: { enabled: false, javaHooks: true, nativeHooks: true }
 certRepinning: {
   enabled: false,
   certificatePath: "/data/local/tmp/cert-der.crt",
   delayMs: 0,
   certificateAlias: "ca"
 }
+sslPinningBypass: { enabled: false, dynamicFallback: false }
 flutterBurp: {
   enabled: false,
   burpHost: "127.0.0.1",
