@@ -30,17 +30,21 @@ interface TechnologyRule {
 
 const defaultPassiveAnalysisConfig: Required<PassiveAnalysisConfig> = {
   enabled: true,
+  delayMs: 500,
   includeProcess: true,
   includeAndroid: true,
   includeNativeModules: true,
   includeThreads: true,
   includeSignals: true,
+  maxLogItems: 40,
   maxNativeSignals: 80,
   maxJavaClassSignals: 80,
   maxJavaMethodSignals: 80,
-  scanNativeExports: true,
-  scanNativeImports: true,
-  scanNativeSymbols: true
+  scanNativeExports: false,
+  scanNativeImports: false,
+  scanNativeSymbols: false,
+  scanJavaClasses: false,
+  scanJavaMethods: false
 };
 
 const technologyRules: TechnologyRule[] = [
@@ -83,65 +87,197 @@ export function createPassiveAnalysisModule(config: PassiveAnalysisConfig = {}):
     enabled: resolved.enabled,
     setup(context: AgentContext) {
       const logger = context.logger;
+      const delayMs = Math.max(0, resolved.delayMs);
+      let stopped = false;
+      let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        timer = null;
+        if (stopped) {
+          return;
+        }
+        try {
+          runPassiveAnalysis(context, resolved, () => stopped);
+        } catch (error) {
+          context.setState("passiveAnalysis", {
+            status: "failed",
+            delayMs,
+            deepNativeScan: resolved.scanNativeExports
+              || resolved.scanNativeImports
+              || resolved.scanNativeSymbols,
+            javaMethodScan: resolved.scanJavaMethods,
+            error: serializeError(error)
+          });
+          logger.error("passive analysis failed", serializeError(error));
+        }
+      }, delayMs);
 
-      if (resolved.includeProcess) {
-        const processInfo = collectProcessInfo(logger);
-        context.setState("analysisProcess", processInfo);
-        logger.info("process analysis", processInfo);
-      }
+      context.setState("passiveAnalysis", {
+        status: "scheduled",
+        delayMs,
+        deepNativeScan: resolved.scanNativeExports
+          || resolved.scanNativeImports
+          || resolved.scanNativeSymbols,
+        javaMethodScan: resolved.scanJavaMethods
+      });
+      logger.info("passive analysis scheduled", { delayMs });
 
-      const nativeModules = resolved.includeNativeModules || resolved.includeSignals
-        ? collectNativeModules(logger)
-        : [];
-
-      if (resolved.includeNativeModules) {
-        context.setState("analysisNativeModules", nativeModules);
-        logger.info("native modules loaded", nativeModules);
-      }
-
-      if (resolved.includeThreads) {
-        const threads = collectThreadEntrypoints(logger);
-        context.setState("analysisThreads", threads);
-        logger.info("thread entrypoints", threads);
-      }
-
-      if (resolved.includeSignals) {
-        const nativeSignals = collectNativeSignals(nativeModules, resolved, logger);
-        context.setState("analysisNativeSignals", nativeSignals.signals);
-        context.setState("analysisTechnologies", nativeSignals.technologies);
-        logger.info("technology indicators", nativeSignals.technologies);
-        logger.info("native analysis signals", nativeSignals.signals);
-      }
-
-      if (resolved.includeAndroid) {
-        withJava(() => {
-          const appInfo = collectAndroidAppInfo(logger);
-          context.setState("analysisAndroidApp", appInfo);
-          logger.info("android app analysis", appInfo);
-
-          if (resolved.includeSignals) {
-            const javaSignals = collectJavaSignals(resolved, logger);
-            context.setState("analysisJavaSignals", javaSignals.signals);
-            const mergedTechnologies = mergeTechnologies(
-              context.state.values.analysisTechnologies as TechnologyIndicator[] | undefined,
-              javaSignals.technologies
-            );
-            context.setState("analysisTechnologies", mergedTechnologies);
-            logger.info("java analysis signals", javaSignals.signals);
-            logger.info("technology indicators updated", mergedTechnologies);
-          }
-        }, { logger });
-      } else if (!Java.available) {
-        logger.info("Java VM not available; Android analysis skipped");
-      }
+      return () => {
+        stopped = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        context.setState("passiveAnalysis", {
+          status: "stopped",
+          delayMs,
+          deepNativeScan: resolved.scanNativeExports
+            || resolved.scanNativeImports
+            || resolved.scanNativeSymbols,
+          javaMethodScan: resolved.scanJavaMethods
+        });
+      };
     }
   };
 }
 
+function runPassiveAnalysis(
+  context: AgentContext,
+  config: Required<PassiveAnalysisConfig>,
+  isStopped: () => boolean
+): void {
+  const logger = context.logger;
+  context.setState("passiveAnalysis", {
+    status: "running",
+    delayMs: config.delayMs,
+    deepNativeScan: config.scanNativeExports
+      || config.scanNativeImports
+      || config.scanNativeSymbols,
+    javaMethodScan: config.scanJavaMethods
+  });
+
+  logger.debug("passive analysis phase starting", { phase: "process" });
+  if (config.includeProcess) {
+    const processInfo = collectProcessInfo(logger);
+    context.setState("analysisProcess", processInfo);
+    logger.info("process analysis", processInfo);
+  }
+
+  if (isStopped()) {
+    return;
+  }
+
+  logger.debug("passive analysis phase starting", { phase: "native-modules" });
+  const nativeModules = config.includeNativeModules || config.includeSignals
+    ? collectNativeModules(logger)
+    : [];
+
+  if (config.includeNativeModules) {
+    context.setState("analysisNativeModules", nativeModules);
+    logAnalysisCollection(logger, "native modules loaded", nativeModules, config.maxLogItems);
+  }
+
+  if (isStopped()) {
+    return;
+  }
+
+  if (config.includeThreads) {
+    logger.debug("passive analysis phase starting", { phase: "threads" });
+    const threads = collectThreadEntrypoints(logger);
+    context.setState("analysisThreads", threads);
+    logAnalysisCollection(logger, "thread entrypoints", threads, config.maxLogItems);
+  }
+
+  if (isStopped()) {
+    return;
+  }
+
+  if (config.includeSignals) {
+    logger.debug("passive analysis phase starting", {
+      phase: "native-signals",
+      scanExports: config.scanNativeExports,
+      scanImports: config.scanNativeImports,
+      scanSymbols: config.scanNativeSymbols
+    });
+    const nativeSignals = collectNativeSignals(nativeModules, config, logger);
+    context.setState("analysisNativeSignals", nativeSignals.signals);
+    context.setState("analysisTechnologies", nativeSignals.technologies);
+    logAnalysisCollection(logger, "technology indicators", nativeSignals.technologies, config.maxLogItems);
+    logAnalysisCollection(logger, "native analysis signals", nativeSignals.signals, config.maxLogItems);
+  }
+
+  if (isStopped()) {
+    return;
+  }
+
+  if (config.includeAndroid && Java.available) {
+    logger.debug("passive analysis phase starting", { phase: "android-java" });
+    withJava(() => {
+      if (isStopped()) {
+        return;
+      }
+      const appInfo = collectAndroidAppInfo(logger, config.scanJavaClasses);
+      context.setState("analysisAndroidApp", appInfo);
+      logger.info("android app analysis", appInfo);
+
+      if (config.includeSignals) {
+        const javaSignals = collectJavaSignals(config, logger);
+        context.setState("analysisJavaSignals", javaSignals.signals);
+        const mergedTechnologies = mergeTechnologies(
+          context.state.values.analysisTechnologies as TechnologyIndicator[] | undefined,
+          javaSignals.technologies
+        );
+        context.setState("analysisTechnologies", mergedTechnologies);
+        logAnalysisCollection(logger, "java analysis signals", javaSignals.signals, config.maxLogItems);
+        logAnalysisCollection(logger, "technology indicators updated", mergedTechnologies, config.maxLogItems);
+      }
+      context.setState("passiveAnalysis", {
+        status: "complete",
+        delayMs: config.delayMs,
+        deepNativeScan: config.scanNativeExports
+          || config.scanNativeImports
+          || config.scanNativeSymbols,
+        javaMethodScan: config.scanJavaMethods
+      });
+    }, { logger });
+  } else {
+    if (config.includeAndroid && !Java.available) {
+      logger.info("Java VM not available; Android analysis skipped");
+    }
+    context.setState("passiveAnalysis", {
+      status: "complete",
+      delayMs: config.delayMs,
+      deepNativeScan: config.scanNativeExports
+        || config.scanNativeImports
+        || config.scanNativeSymbols,
+      javaMethodScan: config.scanJavaMethods
+    });
+  }
+}
+
+function logAnalysisCollection<T>(
+  logger: Logger,
+  message: string,
+  items: T[],
+  maxItems: number
+): void {
+  const limit = Math.max(0, Math.floor(maxItems));
+  const visibleItems = items.slice(0, limit);
+  logger.info(message, {
+    total: items.length,
+    shown: visibleItems.length,
+    truncated: visibleItems.length < items.length,
+    items: visibleItems
+  });
+}
+
 function resolvePassiveAnalysisConfig(config: PassiveAnalysisConfig): Required<PassiveAnalysisConfig> {
-  return {
+  const resolved = {
     ...defaultPassiveAnalysisConfig,
     ...config
+  };
+  return {
+    ...resolved,
+    delayMs: Number.isFinite(resolved.delayMs) ? Math.max(0, resolved.delayMs) : 500,
+    maxLogItems: Number.isFinite(resolved.maxLogItems) ? Math.max(0, resolved.maxLogItems) : 40
   };
 }
 
@@ -188,7 +324,7 @@ function collectThreadEntrypoints(logger: Logger): ThreadEntrypointInfo[] {
   );
 }
 
-function collectAndroidAppInfo(logger: Logger): AndroidAppInfo | null {
+function collectAndroidAppInfo(logger: Logger, scanClassLoaders: boolean): AndroidAppInfo | null {
   if (!Java.available) {
     return null;
   }
@@ -235,7 +371,9 @@ function collectAndroidAppInfo(logger: Logger): AndroidAppInfo | null {
       flags,
       debuggable: flags === null || debugFlag === null ? null : (flags & debugFlag) !== 0,
       sharedLibraryFiles: javaArrayToStrings(readJavaField(appInfo, "sharedLibraryFiles")),
-      classLoaderCount: safeValue("Java.enumerateClassLoadersSync", () => Java.enumerateClassLoadersSync().length, null, logger)
+      classLoaderCount: scanClassLoaders
+        ? safeValue("Java.enumerateClassLoadersSync", () => Java.enumerateClassLoadersSync().length, null, logger)
+        : null
     };
   }, null, logger);
 }
@@ -253,6 +391,10 @@ function collectNativeSignals(
   for (const moduleInfo of modules) {
     addNameMatches(moduleInfo.name, "native-module", moduleInfo.name, null, moduleInfo.base);
     addNameMatches(moduleInfo.path, "native-module", moduleInfo.name, null, moduleInfo.base);
+  }
+
+  if (!config.scanNativeExports && !config.scanNativeImports && !config.scanNativeSymbols) {
+    return { signals, technologies };
   }
 
   for (const moduleInfo of modules) {
@@ -346,27 +488,31 @@ function collectJavaSignals(
   const seenSignals = new Set<string>();
   const seenTechnologies = new Set<string>();
 
-  const classes = safeValue("Java.enumerateLoadedClassesSync", () => Java.enumerateLoadedClassesSync(), [], logger);
-  for (const className of classes) {
-    if (signals.length >= config.maxJavaClassSignals) {
-      break;
+  if (config.scanJavaClasses) {
+    const classes = safeValue("Java.enumerateLoadedClassesSync", () => Java.enumerateLoadedClassesSync(), [], logger);
+    for (const className of classes) {
+      if (signals.length >= config.maxJavaClassSignals) {
+        break;
+      }
+      addJavaNameMatches(className, "java-class", null);
     }
-    addJavaNameMatches(className, "java-class", null);
   }
 
-  for (const term of javaMethodSignalTerms) {
-    if (signals.length >= config.maxJavaMethodSignals) {
-      break;
-    }
+  if (config.scanJavaMethods) {
+    for (const term of javaMethodSignalTerms) {
+      if (signals.length >= config.maxJavaMethodSignals) {
+        break;
+      }
 
-    const groups = safeValue("Java.enumerateMethods", () => Java.enumerateMethods(`*!*${term}*/isu`), [], logger);
-    for (const group of groups) {
-      for (const klass of group.classes) {
-        for (const method of klass.methods) {
-          if (signals.length >= config.maxJavaMethodSignals) {
-            break;
+      const groups = safeValue("Java.enumerateMethods", () => Java.enumerateMethods(`*!*${term}*/isu`), [], logger);
+      for (const group of groups) {
+        for (const klass of group.classes) {
+          for (const method of klass.methods) {
+            if (signals.length >= config.maxJavaMethodSignals) {
+              break;
+            }
+            addJavaNameMatches(`${klass.name}!${method}`, "java-method", null);
           }
-          addJavaNameMatches(`${klass.name}!${method}`, "java-method", null);
         }
       }
     }

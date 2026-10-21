@@ -1,16 +1,20 @@
 export interface PassiveAnalysisConfig {
   enabled?: boolean;
+  delayMs?: number;
   includeProcess?: boolean;
   includeAndroid?: boolean;
   includeNativeModules?: boolean;
   includeThreads?: boolean;
   includeSignals?: boolean;
+  maxLogItems?: number;
   maxNativeSignals?: number;
   maxJavaClassSignals?: number;
   maxJavaMethodSignals?: number;
   scanNativeExports?: boolean;
   scanNativeImports?: boolean;
   scanNativeSymbols?: boolean;
+  scanJavaClasses?: boolean;
+  scanJavaMethods?: boolean;
 }
 
 export interface DetectionHooksConfig {

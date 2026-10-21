@@ -491,17 +491,21 @@ export const projectConfig: ProjectConfig = {
   },
   passiveAnalysis: {
     enabled: true,
+    delayMs: 500,
     includeProcess: true,
     includeAndroid: true,
     includeNativeModules: true,
     includeThreads: true,
     includeSignals: true,
+    maxLogItems: 40,
     maxNativeSignals: 80,
     maxJavaClassSignals: 80,
     maxJavaMethodSignals: 80,
-    scanNativeExports: true,
-    scanNativeImports: true,
-    scanNativeSymbols: true
+    scanNativeExports: false,
+    scanNativeImports: false,
+    scanNativeSymbols: false,
+    scanJavaClasses: false,
+    scanJavaMethods: false
   },
   detectionHooks: {
     enabled: false,
@@ -670,17 +674,21 @@ function renderSimpleAgent(name) {
   },
   analyzer: {
     enabled: true,
+    delayMs: 500,
     includeProcess: true,
     includeAndroid: true,
     includeNativeModules: true,
     includeThreads: true,
     includeSignals: true,
+    maxLogItems: 40,
     maxNativeSignals: 80,
     maxJavaClassSignals: 80,
     maxJavaMethodSignals: 80,
-    scanNativeExports: true,
-    scanNativeImports: true,
-    scanNativeSymbols: true
+    scanNativeExports: false,
+    scanNativeImports: false,
+    scanNativeSymbols: false,
+    scanJavaClasses: false,
+    scanJavaMethods: false
   },
   detectionHooks: {
     enabled: false,

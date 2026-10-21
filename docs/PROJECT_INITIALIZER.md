@@ -121,6 +121,8 @@ npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
 
 Arguments are not parsed or filtered by the dev runner. Structured and combined mode load `agent/index.ts` directly so Frida 17 compiles and watches its dependency graph. Simple mode performs an initial debug build, watches `agent/main.js`, and loads `dist/agent.debug.js` with Frida auto-reload.
 
+Passive analysis is generated with a short startup delay and a safe scan profile. Native export/import/symbol scans and Java-wide enumeration are off by default so analysis does not block or destabilize spawn on sensitive processes. They remain individually configurable in `agent/config.ts` or the simple `FridaKit.start()` options.
+
 Extra options such as `--runtime=v8`, `-H`, `-O`, additional `-l`, and `-e` remain available. Passing Frida's own `--no-auto-reload` option intentionally disables reload.
 
 Direct `.ts` loading is an official Frida 17 REPL feature powered by `frida.Compiler`; see the [Frida bridges guide](https://frida.re/docs/bridges/) and [Frida 17 release notes](https://frida.re/news/2025/05/17/frida-17-0-0-released/).

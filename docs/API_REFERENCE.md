@@ -330,9 +330,9 @@ Checks whether Frida globals like `Process`, `Interceptor`, and `Module` exist.
 
 ### `createPassiveAnalysisModule(config?): AgentModule`
 
-Creates a passive module that logs app/runtime analysis without changing behavior. Default generated projects enable it.
+Creates a passive module that logs app/runtime analysis without changing behavior. Default generated projects enable it after a short startup delay so spawn is not held up by analysis.
 
-Default output includes process/runtime details, Android package metadata when Java is available, loaded native modules, thread entrypoints, technology indicators, and capped Java/native heuristic signals for root checks, debugger checks, instrumentation, and SSL pinning.
+The safe default profile includes process/runtime details, Android package metadata when Java is available, loaded native modules, thread entrypoints, and heuristic signals from native module names. Export, import, symbol, Java-class, and Java-method enumeration are opt-in because these wider scans can be expensive or unstable in some Android processes.
 
 ### `createDetectionHooksModule(config?): AgentModule`
 
@@ -343,19 +343,25 @@ Creates a disabled-by-default observe-only hook module. When enabled, it logs ro
 ```ts
 interface PassiveAnalysisConfig {
   enabled?: boolean;
+  delayMs?: number;
   includeProcess?: boolean;
   includeAndroid?: boolean;
   includeNativeModules?: boolean;
   includeThreads?: boolean;
   includeSignals?: boolean;
+  maxLogItems?: number;
   maxNativeSignals?: number;
   maxJavaClassSignals?: number;
   maxJavaMethodSignals?: number;
   scanNativeExports?: boolean;
   scanNativeImports?: boolean;
   scanNativeSymbols?: boolean;
+  scanJavaClasses?: boolean;
+  scanJavaMethods?: boolean;
 }
 ```
+
+The default `delayMs` is `500`. Native deep-scan flags and both Java-wide scan flags default to `false`. Console collection output is capped by `maxLogItems` (default `40`), while complete results remain available in agent state. Enable one scan source at a time when investigating a target, starting with Java classes, native exports, or native imports. Symbol enumeration is normally the most expensive option.
 
 ### `DetectionHooksConfig`
 
