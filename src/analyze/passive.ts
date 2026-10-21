@@ -2,6 +2,7 @@ import { Java, withJava } from "../android/java.js";
 import type { AgentContext, AgentModule } from "../core/agent.js";
 import { createLogger, type Logger } from "../core/logger.js";
 import { serializeError } from "../core/serialization.js";
+import { listNativeModules } from "../native/inspection.js";
 import type {
   AnalysisSignal,
   AnalysisSignalCategory,
@@ -36,6 +37,9 @@ const defaultPassiveAnalysisConfig: Required<PassiveAnalysisConfig> = {
   includeNativeModules: true,
   includeThreads: true,
   includeSignals: true,
+  nativeModuleScope: "app",
+  appPackageName: null,
+  appNativePaths: [],
   maxLogItems: 40,
   maxNativeSignals: 80,
   maxJavaClassSignals: 80,
@@ -167,7 +171,7 @@ function runPassiveAnalysis(
 
   logger.debug("passive analysis phase starting", { phase: "native-modules" });
   const nativeModules = config.includeNativeModules || config.includeSignals
-    ? collectNativeModules(logger)
+    ? collectNativeModules(config, logger)
     : [];
 
   if (config.includeNativeModules) {
@@ -298,10 +302,19 @@ function collectProcessInfo(logger: Logger): ProcessAnalysisInfo {
   };
 }
 
-function collectNativeModules(logger: Logger): NativeModuleInfo[] {
+function collectNativeModules(config: Required<PassiveAnalysisConfig>, logger: Logger): NativeModuleInfo[] {
   return safeValue(
     "Process.enumerateModules",
-    () => Process.enumerateModules().map(moduleToInfo),
+    () => listNativeModules({
+      scope: config.nativeModuleScope,
+      packageName: config.appPackageName,
+      appPaths: config.appNativePaths
+    }).map(module => ({
+      name: module.name,
+      base: module.base,
+      size: module.size,
+      path: module.path
+    })),
     [],
     logger
   );

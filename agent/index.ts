@@ -4,6 +4,7 @@ import {
   type AgentModule,
   type AgentContext,
   getRuntimeInfo,
+  installReplApi,
   withJava
 } from "../src/index.js";
 import { agentConfig, bypassSslConfig } from "./config.js";
@@ -36,10 +37,12 @@ const androidModule: AgentModule = {
   }
 };
 
-runAgent(agentConfig, [
+const context = runAgent(agentConfig, [
   runtimeModule,
   androidModule,
   createBypassSslModule(bypassSslConfig)
 ]);
+
+installReplApi(context);
 
 

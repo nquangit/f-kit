@@ -36,6 +36,12 @@ export function registerRpcExports(
         logLevel: getLoggerOptions().level
       });
     },
+    getStateValue(key: unknown) {
+      if (typeof key !== "string") {
+        throw new Error("State key must be a string");
+      }
+      return serializeValue(state.values[key] ?? null);
+    },
     setLogLevel(level: unknown) {
       if (!isLogLevelName(level)) {
         throw new Error(`Unsupported log level: ${String(level)}`);

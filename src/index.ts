@@ -4,4 +4,5 @@ export * from "./flutter/index.js";
 export * from "./native/index.js";
 export * from "./analyze/index.js";
 export * from "./simple.js";
+export * from "./repl.js";
 

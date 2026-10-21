@@ -7,6 +7,36 @@ export interface AttachExportOptions {
   required?: boolean;
 }
 
+export interface AttachAddressOptions extends AttachExportOptions {
+  label?: string;
+}
+
+export function attachNativeAddress(
+  address: NativePointer,
+  callbacks: InvocationListenerCallbacks,
+  options: AttachAddressOptions = {}
+): InvocationListener | null {
+  const logger = options.logger ?? createLogger("native.hook");
+  try {
+    const listener = Interceptor.attach(address, callbacks);
+    logger.info("native address hooked", {
+      label: options.label ?? null,
+      address
+    });
+    return listener;
+  } catch (error) {
+    logger.error("failed to attach native address", {
+      label: options.label ?? null,
+      address,
+      error: serializeError(error)
+    });
+    if (options.required) {
+      throw error;
+    }
+    return null;
+  }
+}
+
 export function attachExport(
   moduleName: string | null,
   exportName: string,

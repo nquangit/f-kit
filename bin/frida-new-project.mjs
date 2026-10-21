@@ -355,6 +355,8 @@ Pass any Frida arguments after --. The simple-mode dev runner rebuilds the compa
 npm run dev -- -U -f <package.name>
 ~~~
 
+Once the prompt appears, type \`$fridaKit.help()\` to list the on-demand REPL commands with descriptions and examples.
+
 Build a different JavaScript file with the same compatibility wrapper:
 
 ~~~powershell
@@ -394,6 +396,8 @@ npm run dev -- -U -f <package.name>
 \`\`\`
 
 Use \`agent/config.ts\` and \`agent/modules/\` for reusable structured code. Paste temporary JavaScript into \`agent/scratch.js\`; it is imported by the same agent and can optionally return a teardown function.
+
+At Frida's prompt, type \`$fridaKit.help()\` for on-demand native, JNI, state, and file-I/O commands.
 
 ## Production Build
 
@@ -435,6 +439,8 @@ Frida 17 compiles the TypeScript entrypoint directly. Every argument after \`--\
 npm run dev -- -U -f <package.name>
 \`\`\`
 
+At Frida's prompt, type \`$fridaKit.help()\` for on-demand native, JNI, state, and file-I/O commands.
+
 ## Load
 
 \`\`\`powershell
@@ -443,7 +449,7 @@ frida -U -f <package.name> -l dist/agent.js
 
 ## Default Analysis
 
-Generated agents enable passive app analysis by default. They log process details, Android package metadata, loaded native modules, thread entrypoints, and heuristic Java/native indicators for technologies, root checks, debugger checks, and SSL pinning. Optional detection hooks are generated but disabled by default and only log while calling original implementations.
+Generated agents enable passive app analysis by default. They log process details, Android package metadata, app-owned native modules, thread entrypoints, and heuristic Java/native indicators for technologies, root checks, debugger checks, and SSL pinning. Optional file-I/O monitoring and detection hooks are generated but disabled by default.
 
 ## Files
 
@@ -466,6 +472,7 @@ function renderAgentConfig(name) {
   type AndroidSslPinningBypassConfig,
   type AgentConfig,
   type DetectionHooksConfig,
+  type FileIoMonitorConfig,
   type FlutterBurpModuleConfig,
   type PassiveAnalysisConfig
 } from "@cinna/frida-kit";
@@ -473,6 +480,7 @@ function renderAgentConfig(name) {
 export interface ProjectConfig {
   agent: AgentConfig;
   passiveAnalysis: PassiveAnalysisConfig;
+  fileIo: FileIoMonitorConfig;
   detectionHooks: DetectionHooksConfig;
   rootBypass: AndroidRootBypassConfig;
   certRepinning: AndroidCertRepinningConfig;
@@ -497,6 +505,7 @@ export const projectConfig: ProjectConfig = {
     includeNativeModules: true,
     includeThreads: true,
     includeSignals: true,
+    nativeModuleScope: "app",
     maxLogItems: 40,
     maxNativeSignals: 80,
     maxJavaClassSignals: 80,
@@ -506,6 +515,20 @@ export const projectConfig: ProjectConfig = {
     scanNativeSymbols: false,
     scanJavaClasses: false,
     scanJavaMethods: false
+  },
+  fileIo: {
+    enabled: false,
+    java: true,
+    native: true,
+    captureData: false,
+    maxCaptureBytes: 64,
+    includeBacktrace: false,
+    includePaths: [],
+    excludePaths: ["/proc/self/fd/"],
+    includeUnknownPaths: false,
+    maxEvents: 1000,
+    maxStoredEvents: 100,
+    logEvents: true
   },
   detectionHooks: {
     enabled: false,
@@ -555,6 +578,8 @@ function renderAgentIndex(mode) {
   const runStatement = mode === "combined"
     ? `const context = runAgent(projectConfig.agent, modules);
 
+installReplApi(context);
+
 try {
   const teardown = runScratch({
     Java,
@@ -567,7 +592,9 @@ try {
 } catch (error) {
   context.logger.error("scratch script failed", error);
 }`
-    : "runAgent(projectConfig.agent, modules);";
+    : `const context = runAgent(projectConfig.agent, modules);
+
+installReplApi(context);`;
 
   return `/// <reference path="./globals.d.ts" />
 
@@ -577,9 +604,11 @@ import {
   createAndroidRootBypassModule,
   createAndroidSslPinningBypassModule,
   createDetectionHooksModule,
+  createFileIoMonitorModule,
 ${combinedImports}  createFlutterBurpModule,
   createPassiveAnalysisModule,
   getRuntimeInfo,
+  installReplApi,
   runAgent,
   withJava,
   type AgentContext,
@@ -617,6 +646,7 @@ const androidModule: AgentModule = {
 
 const passiveAnalysisModule = createPassiveAnalysisModule(projectConfig.passiveAnalysis);
 const detectionHooksModule = createDetectionHooksModule(projectConfig.detectionHooks);
+const fileIoModule = createFileIoMonitorModule(projectConfig.fileIo);
 const rootBypassModule = createAndroidRootBypassModule(projectConfig.rootBypass);
 const certRepinningModule = createAndroidCertRepinningModule(projectConfig.certRepinning);
 const sslPinningBypassModule = createAndroidSslPinningBypassModule(projectConfig.sslPinningBypass);
@@ -626,6 +656,7 @@ const modules: AgentModule[] = [
   androidModule,
   passiveAnalysisModule,
   detectionHooksModule,
+  fileIoModule,
   rootBypassModule,
   certRepinningModule,
   sslPinningBypassModule,
@@ -680,6 +711,7 @@ function renderSimpleAgent(name) {
     includeNativeModules: true,
     includeThreads: true,
     includeSignals: true,
+    nativeModuleScope: "app",
     maxLogItems: 40,
     maxNativeSignals: 80,
     maxJavaClassSignals: 80,
@@ -689,6 +721,20 @@ function renderSimpleAgent(name) {
     scanNativeSymbols: false,
     scanJavaClasses: false,
     scanJavaMethods: false
+  },
+  fileIo: {
+    enabled: false,
+    java: true,
+    native: true,
+    captureData: false,
+    maxCaptureBytes: 64,
+    includeBacktrace: false,
+    includePaths: [],
+    excludePaths: ["/proc/self/fd/"],
+    includeUnknownPaths: false,
+    maxEvents: 1000,
+    maxStoredEvents: 100,
+    logEvents: true
   },
   detectionHooks: {
     enabled: false,
@@ -732,6 +778,9 @@ function renderSimpleAgent(name) {
 const log = agent.createLogger("main");
 log.info("simple JavaScript agent ready");
 
+// After the script loads, type $fridaKit.help() directly in Frida's REPL.
+// Example: $fridaKit.native.modules("app")
+
 // Paste ordinary Frida JavaScript below this line. Existing scripts that call
 // Java.perform() can be pasted unchanged; Java and FridaKit are provided by the builder.
 `;
@@ -744,6 +793,7 @@ export {};
 declare global {
   const Java: typeof import("@cinna/frida-kit").Java;
   const FridaKit: import("@cinna/frida-kit").SimpleApi;
+  const $fridaKit: import("@cinna/frida-kit").FridaKitReplApi;
 }
 `;
 }
@@ -753,6 +803,7 @@ function renderStructuredGlobals() {
 export {};
 
 declare global {
+  const $fridaKit: import("@cinna/frida-kit").FridaKitReplApi;
   const console: {
     log(...values: unknown[]): void;
     info(...values: unknown[]): void;
@@ -770,6 +821,9 @@ function renderScratchAgent() {
 
 export function runScratch({ Java, agent, log }) {
   log.info("combined JavaScript scratch ready");
+
+  // For one-off analysis, type $fridaKit.help() directly in Frida's REPL.
+  // These REPL helpers do not run automatically.
 
   // Existing snippets can be pasted here, for example:
   // Java.perform(function () {
@@ -897,6 +951,10 @@ logging defaults to enabled. The analyzer, detection hooks, root bypass, TLS hel
 
 The passive analyzer collects and logs information but does not change app behavior. Detection hooks are observe-only, call original implementations, and restore the Java overloads they still own when agent.stop() runs.
 
+## Frida REPL Helpers
+
+After the agent loads, type \`$fridaKit.help()\` at Frida's prompt. The namespace exposes state, native inspection/hooking, JNI discovery/monitoring, and file-I/O tracing without adding generic global function names. Hook and monitor helpers remain inactive until called.
+
 ## Paste Existing JavaScript
 
 Existing scripts can be pasted below the generated setup, including scripts that already contain Java.perform(function () { ... }). Do not add an import for Java; the compatibility wrapper supplies the same bridge instance used by the kit.
@@ -935,7 +993,9 @@ npm run dev -- -U -f <package.name>
 npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
 \`\`\`
 
-Use \`agent/config.ts\` for logging, analysis, detection-hook, root-bypass, TLS, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+Use \`agent/config.ts\` for logging, analysis, file-I/O, detection-hook, root-bypass, TLS, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+
+For one-off commands, type \`$fridaKit.help()\` directly at Frida's prompt. The namespace lists every REPL helper with a description and example.
 
 Certificate re-pinning is disabled by default. Its \`certificatePath\` is on the target device and must be readable by the app process. It affects future Java \`SSLContext.init()\` calls, not native/Flutter TLS or every library-specific pinning implementation.
 
@@ -982,7 +1042,11 @@ frida -U -f <package.name> -l dist/agent.js
 
 ## Default Passive Analysis
 
-The generated agent enables \`projectConfig.passiveAnalysis\` by default. It logs process/runtime details, Android package metadata, loaded native modules, thread entrypoints, and capped heuristic indicators for technologies, root/debug checks, instrumentation, and SSL pinning. These are passive signals only; they do not prove a control exists and they do not change app behavior.
+The generated agent enables \`projectConfig.passiveAnalysis\` by default. It logs process/runtime details, Android package metadata, app-owned native modules, thread entrypoints, and capped heuristic indicators for technologies, root/debug checks, instrumentation, and SSL pinning. Set \`nativeModuleScope: "all"\` to include system/vendor/APEX modules. These are passive signals only; they do not prove a control exists and they do not change app behavior.
+
+Type \`$fridaKit.help()\` at Frida's prompt to see the on-demand REPL API. Only the collision-guarded namespace is global; the individual helper names are not.
+
+\`projectConfig.fileIo\` is generated with \`enabled: false\`. Enable it only while tracing file access; content capture and backtraces remain separately configurable and bounded.
 
 \`projectConfig.detectionHooks\` is generated with \`enabled: false\`. If enabled, it installs universal observe-only hooks for root-ish file/process checks, debugger checks, and common SSL/TLS APIs. These hooks log and call the original implementation.
 

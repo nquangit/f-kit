@@ -95,6 +95,16 @@ npm run dev -- -U -f <package.name> --runtime=v8
 
 Structured and combined mode use Frida 17's direct TypeScript compiler/watch support. Simple mode automatically watches and rebuilds its compatibility bundle.
 
+After any generated agent loads, use the helpers directly from Frida's prompt:
+
+```js
+$fridaKit.help()
+$fridaKit.native.modules("app")
+$fridaKit.help("file")
+```
+
+The single `$fridaKit` namespace avoids generic global names and does not overwrite an existing property.
+
 Or register the command globally for local development:
 
 ```powershell
@@ -125,8 +135,9 @@ import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 - Library internals remain strict TypeScript. Simple projects support old JavaScript-style Frida scripts through the generated compatibility wrapper.
 - Android bridge usage is explicit, but consumer projects should import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers, so `withJava()` and `Java.use()` share one bridge instance.
 - Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value blocks.
-- `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks, root bypass, CA re-pinning, broad Java SSL-pinning bypass, and Flutter/Burp components.
+- `frida-new-project` enables app-only passive native-module analysis by default and generates disabled file-I/O monitoring, observe-only detection hooks, root bypass, CA re-pinning, broad Java SSL-pinning bypass, and Flutter/Burp components.
 - Passive analysis uses a delayed, spawn-safe default profile; deep native and Java-wide scans are opt-in.
+- Native inspection, file-I/O tracing, and JNI helpers are available from `$fridaKit` in Frida's REPL; hook/monitor helpers never install anything unless called.
 - `certRepinning` and `sslPinningBypass` are alternative TLS strategies. Enable one, not both.
 - Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.
 

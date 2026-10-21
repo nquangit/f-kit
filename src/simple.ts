@@ -1,7 +1,9 @@
 import {
   createDetectionHooksModule,
+  createFileIoMonitorModule,
   createPassiveAnalysisModule,
   type DetectionHooksConfig,
+  type FileIoMonitorConfig,
   type PassiveAnalysisConfig
 } from "./analyze/index.js";
 import {
@@ -9,6 +11,7 @@ import {
   createAndroidCertRepinningModule,
   createAndroidRootBypassModule,
   createAndroidSslPinningBypassModule,
+  monitorJniRegistrations,
   type AndroidCertRepinningConfig,
   type AndroidRootBypassConfig,
   type AndroidSslPinningBypassConfig
@@ -22,10 +25,21 @@ import {
   type LoggerOptions
 } from "./core/logger.js";
 import type { JsonValue } from "./core/serialization.js";
+import { installReplApi } from "./repl.js";
 import {
   createFlutterBurpModule,
   type FlutterBurpModuleConfig
 } from "./flutter/index.js";
+import {
+  attachNativeAddress,
+  findJniFunctions,
+  listAppNativeModules,
+  listNativeFunctions,
+  listNativeModules,
+  printNativeFunctions,
+  printNativeModules,
+  searchNativeFunctions
+} from "./native/index.js";
 
 export interface SimpleLoggingOptions extends LoggerOptions {
   enabled?: boolean;
@@ -36,6 +50,7 @@ export interface SimpleAgentOptions {
   logging?: boolean | SimpleLoggingOptions;
   analyzer?: boolean | PassiveAnalysisConfig;
   detectionHooks?: boolean | DetectionHooksConfig;
+  fileIo?: boolean | FileIoMonitorConfig;
   certRepinning?: false | AndroidCertRepinningConfig;
   sslPinningBypass?: false | AndroidSslPinningBypassConfig;
   rootBypass?: false | AndroidRootBypassConfig;
@@ -58,12 +73,22 @@ export interface SimpleApi {
   getState(): JsonValue | null;
   stop(): JsonValue | null;
   isStarted(): boolean;
+  readonly listNativeModules: typeof listNativeModules;
+  readonly listAppNativeModules: typeof listAppNativeModules;
+  readonly printNativeModules: typeof printNativeModules;
+  readonly listNativeFunctions: typeof listNativeFunctions;
+  readonly printNativeFunctions: typeof printNativeFunctions;
+  readonly findJniFunctions: typeof findJniFunctions;
+  readonly searchNativeFunctions: typeof searchNativeFunctions;
+  readonly attachNativeAddress: typeof attachNativeAddress;
+  readonly monitorJniRegistrations: typeof monitorJniRegistrations;
 }
 
 export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent {
   const logging = resolveLoggingOptions(options.logging);
   const analyzer = resolveComponent(options.analyzer, false);
   const detectionHooks = resolveComponent(options.detectionHooks, false);
+  const fileIo = resolveComponent(options.fileIo, false);
   const certRepinning = options.certRepinning === false || options.certRepinning === undefined
     ? { ...defaultCertRepinningConfig, enabled: false }
     : {
@@ -113,11 +138,13 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
   }, [
     createPassiveAnalysisModule(analyzer),
     createDetectionHooksModule(detectionHooks),
+    createFileIoMonitorModule(fileIo),
     createAndroidRootBypassModule(rootBypass),
     createAndroidCertRepinningModule(certRepinning),
     createAndroidSslPinningBypassModule(sslPinningBypass),
     createFlutterBurpModule(flutterBurp)
   ]);
+  installReplApi(context);
 
   return {
     context,
@@ -169,6 +196,15 @@ export function createSimpleApi(): SimpleApi {
 
   return {
     Java,
+    listNativeModules,
+    listAppNativeModules,
+    printNativeModules,
+    listNativeFunctions,
+    printNativeFunctions,
+    findJniFunctions,
+    searchNativeFunctions,
+    attachNativeAddress,
+    monitorJniRegistrations,
     start(options = {}) {
       if (activeAgent !== null) {
         throw new Error("FridaKit.start() has already been called; call FridaKit.stop() before starting again");

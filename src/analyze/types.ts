@@ -6,6 +6,9 @@ export interface PassiveAnalysisConfig {
   includeNativeModules?: boolean;
   includeThreads?: boolean;
   includeSignals?: boolean;
+  nativeModuleScope?: "all" | "app";
+  appPackageName?: string | null;
+  appNativePaths?: string[];
   maxLogItems?: number;
   maxNativeSignals?: number;
   maxJavaClassSignals?: number;

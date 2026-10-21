@@ -27,7 +27,7 @@ node .\bin\frida-new-project.mjs D:\Work\my-agent --name my-agent
 
 ## What It Creates
 
-Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the multi-file `agent/config.ts` and `agent/index.ts` workflow. Combined mode creates all structured files and adds `agent/scratch.js`, imported into the same agent lifecycle.
+Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the multi-file `agent/config.ts` and `agent/index.ts` workflow. Combined mode creates all structured files and adds `agent/scratch.js`, imported into the same agent lifecycle. Generated config keeps the file-I/O monitor disabled and limits passive native-module reporting to app-owned paths by default.
 
 All modes create:
 
@@ -41,6 +41,8 @@ All modes create:
 - `docs/PROJECT_SETUP.md`
 - copied library docs under `docs/`
 - `README.md`
+
+All generated agents expose `$fridaKit` directly in Frida's REPL. Run `$fridaKit.help()` after the agent is loaded to list available commands, descriptions, and small examples. The helpers are grouped under `$fridaKit.native`, `$fridaKit.jni`, and `$fridaKit.fileIo`; hook/monitor commands remain inactive until called.
 
 Existing files are kept by default. Use `--force` to overwrite generated files.
 
