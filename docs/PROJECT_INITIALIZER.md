@@ -34,6 +34,7 @@ All modes create:
 - `package.json` with build scripts and a local `file:` link to `@cinna/frida-kit`
 - direct Frida TypeScript build dependencies; Java bridge access comes through `@cinna/frida-kit` to avoid duplicate bridge instances
 - `tsconfig.json`
+- `agent/globals.d.ts`, containing type-only editor/compiler declarations and no runtime behavior
 - `.gitignore`
 - `scripts/build-agent.mjs`
 - `scripts/dev.mjs`
@@ -42,6 +43,8 @@ All modes create:
 - `README.md`
 
 Existing files are kept by default. Use `--force` to overwrite generated files.
+
+Generated simple, structured, and combined agents include disabled Android certificate re-pinning configuration. Set `certRepinning.enabled` to `true` and point `certificatePath` at a CA certificate that the target application process can read. The hook changes future Java `SSLContext.init()` calls; it is not a universal bypass for native or library-specific TLS stacks.
 
 ## Usage
 

@@ -336,7 +336,7 @@ Frida 17+ JavaScript project initialized by @cinna/frida-kit in simple mode.
 
 ## Start Here
 
-Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, and observe-only detection hooks in code.
+Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, detection hooks, certificate re-pinning, and Flutter/Burp in code.
 
 ## Build
 
@@ -407,6 +407,7 @@ frida -U -f <package.name> -l dist/agent.js
 
 - \`agent/config.ts\`: project config and target values.
 - \`agent/index.ts\`: structured entrypoint and module composition.
+- \`agent/globals.d.ts\`: type-only Frida console declarations for TypeScript tooling; it emits no runtime code.
 - \`agent/scratch.js\`: the single plain-JavaScript scratch area.
 - \`scripts/dev.mjs\`: direct TypeScript runner with Frida argument passthrough.
 - \`scripts/build-agent.mjs\`: production/debug bundler.
@@ -448,6 +449,7 @@ Generated agents enable passive app analysis by default. They log process detail
 
 - \`agent/config.ts\`: project config and target values.
 - \`agent/index.ts\`: default agent modules.
+- \`agent/globals.d.ts\`: type-only Frida console declarations for TypeScript tooling; it emits no runtime code.
 - \`scripts/build-agent.mjs\`: release/debug bundler using Frida Compiler.
 - \`docs/PROJECT_SETUP.md\`: project-specific setup notes.
 - \`docs/API_REFERENCE.md\`: \`@cinna/frida-kit\` API reference.
@@ -459,6 +461,7 @@ Generated agents enable passive app analysis by default. They log process detail
 function renderAgentConfig(name) {
   return `import {
   LogLevel,
+  type AndroidCertRepinningConfig,
   type AgentConfig,
   type DetectionHooksConfig,
   type FlutterBurpModuleConfig,
@@ -469,6 +472,7 @@ export interface ProjectConfig {
   agent: AgentConfig;
   passiveAnalysis: PassiveAnalysisConfig;
   detectionHooks: DetectionHooksConfig;
+  certRepinning: AndroidCertRepinningConfig;
   flutterBurp: FlutterBurpModuleConfig;
 }
 
@@ -500,6 +504,12 @@ export const projectConfig: ProjectConfig = {
     root: true,
     debugger: true,
     ssl: true
+  },
+  certRepinning: {
+    enabled: false,
+    certificatePath: "/data/local/tmp/cert-der.crt",
+    delayMs: 0,
+    certificateAlias: "ca"
   },
   flutterBurp: {
     enabled: false,
@@ -541,6 +551,7 @@ try {
 
 import {
   Java,
+  createAndroidCertRepinningModule,
   createDetectionHooksModule,
 ${combinedImports}  createFlutterBurpModule,
   createPassiveAnalysisModule,
@@ -582,12 +593,14 @@ const androidModule: AgentModule = {
 
 const passiveAnalysisModule = createPassiveAnalysisModule(projectConfig.passiveAnalysis);
 const detectionHooksModule = createDetectionHooksModule(projectConfig.detectionHooks);
+const certRepinningModule = createAndroidCertRepinningModule(projectConfig.certRepinning);
 const flutterBurpModule = createFlutterBurpModule(projectConfig.flutterBurp);
 const modules: AgentModule[] = [
   runtimeModule,
   androidModule,
   passiveAnalysisModule,
   detectionHooksModule,
+  certRepinningModule,
   flutterBurpModule
 ];
 
@@ -651,6 +664,12 @@ function renderSimpleAgent(name) {
     debugger: true,
     ssl: true
   },
+  certRepinning: {
+    enabled: false,
+    certificatePath: "/data/local/tmp/cert-der.crt",
+    delayMs: 0,
+    certificateAlias: "ca"
+  },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -673,7 +692,8 @@ log.info("simple JavaScript agent ready");
 }
 
 function renderSimpleGlobals() {
-  return `export {};
+  return `// Type-only editor declarations. This file emits no runtime JavaScript.
+export {};
 
 declare global {
   const Java: typeof import("@cinna/frida-kit").Java;
@@ -683,7 +703,8 @@ declare global {
 }
 
 function renderStructuredGlobals() {
-  return `export {};
+  return `// Type-only Frida declarations. This file emits no runtime JavaScript.
+export {};
 
 declare global {
   const console: {
@@ -806,6 +827,10 @@ const agent = FridaKit.start({
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true, includeAndroid: true },
   detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
+  certRepinning: {
+    enabled: false,
+    certificatePath: "/data/local/tmp/cert-der.crt"
+  },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -817,7 +842,7 @@ const agent = FridaKit.start({
 const log = agent.createLogger("my-hook");
 ~~~
 
-logging defaults to enabled. The analyzer and detection hooks default to disabled when omitted. Setting a component to true enables its defaults; setting it to false disables it.
+logging defaults to enabled. The analyzer, detection hooks, certificate re-pinning, and Flutter Burp default to disabled when omitted. Set certRepinning.enabled to true after copying a readable CA certificate to certRepinning.certificatePath on the target device.
 
 The passive analyzer collects and logs information but does not change app behavior. Detection hooks are observe-only, call original implementations, and restore the Java overloads they still own when agent.stop() runs.
 
@@ -859,7 +884,9 @@ npm run dev -- -U -f <package.name>
 npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
 \`\`\`
 
-Use \`agent/config.ts\` for logging, analysis, detection-hook, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+Use \`agent/config.ts\` for logging, analysis, detection-hook, certificate re-pinning, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+
+Certificate re-pinning is disabled by default. Its \`certificatePath\` is on the target device and must be readable by the app process. It affects future Java \`SSLContext.init()\` calls, not native/Flutter TLS or every library-specific pinning implementation.
 
 ## Production Bundle
 
@@ -908,6 +935,8 @@ The generated agent enables \`projectConfig.passiveAnalysis\` by default. It log
 
 \`projectConfig.detectionHooks\` is generated with \`enabled: false\`. If enabled, it installs universal observe-only hooks for root-ish file/process checks, debugger checks, and common SSL/TLS APIs. These hooks log and call the original implementation.
 
+\`projectConfig.certRepinning\` is also disabled by default. When enabled, it loads the configured CA certificate from the target device and supplies its TrustManager to future Java \`SSLContext.init()\` calls. The app process must be able to read the configured path.
+
 ## Android Bridge Imports
 
 When using kit helpers like \`withJava()\`, import \`Java\` from \`@cinna/frida-kit\` or \`@cinna/frida-kit/android\`. Avoid importing \`Java\` directly from \`frida-java-bridge\` in generated project modules, because that can create a second bridge instance whose class loader is not initialized.
@@ -931,11 +960,17 @@ npm run build:agent
 
 ## Configure
 
-Edit \`agent/config.ts\` for target-specific values. Passive analysis is enabled by default, detection hooks and Flutter Burp are disabled by default:
+Edit \`agent/config.ts\` for target-specific values. Passive analysis is enabled by default; detection hooks, certificate re-pinning, and Flutter Burp are disabled by default:
 
 \`\`\`ts
 passiveAnalysis: { enabled: true }
 detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
+certRepinning: {
+  enabled: false,
+  certificatePath: "/data/local/tmp/cert-der.crt",
+  delayMs: 0,
+  certificateAlias: "ca"
+}
 flutterBurp: {
   enabled: false,
   burpHost: "127.0.0.1",

@@ -23,6 +23,10 @@ const agent = FridaKit.start({
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true, includeAndroid: true },
   detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
+  certRepinning: {
+    enabled: false,
+    certificatePath: "/data/local/tmp/cert-der.crt"
+  },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -34,7 +38,7 @@ const agent = FridaKit.start({
 const log = agent.createLogger("hook");
 ```
 
-`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. `flutterBurp` accepts `false` or `FlutterBurpModuleConfig`. It is disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
+`logging`, `analyzer`, and `detectionHooks` accept either a boolean or an options object. Logging defaults to enabled; analysis and detection hooks default to disabled when omitted. `certRepinning` and `flutterBurp` accept `false` or their module config. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
 
 `SimpleApi` exposes:
 
@@ -366,6 +370,32 @@ Named export of the `frida-java-bridge` instance used by the kit's Android helpe
 
 ```ts
 import { Java, withJava } from "@cinna/frida-kit/android";
+```
+
+### `createAndroidCertRepinningModule(config): AgentModule`
+
+Loads a CA certificate from the target device, creates a KeyStore-backed TrustManager, and replaces the TrustManager passed to future `javax.net.ssl.SSLContext.init()` calls. The generated project config keeps it disabled by default.
+
+```ts
+createAndroidCertRepinningModule({
+  enabled: true,
+  certificatePath: "/data/local/tmp/cert-der.crt",
+  delayMs: 0,
+  certificateAlias: "ca"
+});
+```
+
+`certificatePath` is a target-device path and must be readable by the application process. This module affects Java TLS clients that initialize an `SSLContext` after the hook is installed; it does not cover native/Flutter TLS stacks or every library-specific pinning implementation. `agent.stop()` clears pending setup and restores the owned `SSLContext.init` implementation.
+
+### `AndroidCertRepinningConfig`
+
+```ts
+interface AndroidCertRepinningConfig {
+  enabled?: boolean;
+  certificatePath: string;
+  delayMs?: number;
+  certificateAlias?: string;
+}
 ```
 
 ### `withJava(fn, options?): void`

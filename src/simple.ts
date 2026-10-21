@@ -4,7 +4,11 @@ import {
   type DetectionHooksConfig,
   type PassiveAnalysisConfig
 } from "./analyze/index.js";
-import { Java } from "./android/index.js";
+import {
+  Java,
+  createAndroidCertRepinningModule,
+  type AndroidCertRepinningConfig
+} from "./android/index.js";
 import { runAgent, type AgentContext } from "./core/agent.js";
 import {
   configureLogger,
@@ -28,6 +32,7 @@ export interface SimpleAgentOptions {
   logging?: boolean | SimpleLoggingOptions;
   analyzer?: boolean | PassiveAnalysisConfig;
   detectionHooks?: boolean | DetectionHooksConfig;
+  certRepinning?: false | AndroidCertRepinningConfig;
   flutterBurp?: false | FlutterBurpModuleConfig;
   runtime?: Record<string, unknown>;
 }
@@ -53,6 +58,13 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
   const logging = resolveLoggingOptions(options.logging);
   const analyzer = resolveComponent(options.analyzer, false);
   const detectionHooks = resolveComponent(options.detectionHooks, false);
+  const certRepinning = options.certRepinning === false || options.certRepinning === undefined
+    ? { ...defaultCertRepinningConfig, enabled: false }
+    : {
+        ...defaultCertRepinningConfig,
+        ...options.certRepinning,
+        enabled: options.certRepinning.enabled ?? true
+      };
   const flutterBurp = options.flutterBurp === false || options.flutterBurp === undefined
     ? { ...defaultFlutterBurpConfig, enabled: false }
     : {
@@ -81,6 +93,7 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
   }, [
     createPassiveAnalysisModule(analyzer),
     createDetectionHooksModule(detectionHooks),
+    createAndroidCertRepinningModule(certRepinning),
     createFlutterBurpModule(flutterBurp)
   ]);
 
@@ -98,6 +111,13 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
     }
   };
 }
+
+const defaultCertRepinningConfig: AndroidCertRepinningConfig = {
+  enabled: false,
+  certificatePath: "/data/local/tmp/cert-der.crt",
+  delayMs: 0,
+  certificateAlias: "ca"
+};
 
 const defaultFlutterBurpConfig: FlutterBurpModuleConfig = {
   enabled: false,

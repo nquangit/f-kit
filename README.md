@@ -55,6 +55,10 @@ const agent = FridaKit.start({
   logging: { enabled: true, level: "debug" },
   analyzer: { enabled: true },
   detectionHooks: { enabled: false },
+  certRepinning: {
+    enabled: false,
+    certificatePath: "/data/local/tmp/cert-der.crt"
+  },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -96,7 +100,13 @@ frida-new-project D:\Work\new-frida-agent --install
 ## Import Examples
 
 ```ts
-import { Java, createLogger, runAgent, type AgentModule } from "@cinna/frida-kit";
+import {
+  Java,
+  createAndroidCertRepinningModule,
+  createLogger,
+  runAgent,
+  type AgentModule
+} from "@cinna/frida-kit";
 import { withJava } from "@cinna/frida-kit/android";
 import { createFlutterBurpModule, startFlutterBurp } from "@cinna/frida-kit/flutter";
 import { attachExport } from "@cinna/frida-kit/native";
@@ -108,7 +118,7 @@ import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 - Library internals remain strict TypeScript. Simple projects support old JavaScript-style Frida scripts through the generated compatibility wrapper.
 - Android bridge usage is explicit, but consumer projects should import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers, so `withJava()` and `Java.use()` share one bridge instance.
 - Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value blocks.
-- `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks.
+- `frida-new-project` enables passive app analysis by default and generates disabled observe-only detection hooks, Android certificate re-pinning, and Flutter/Burp components.
 - Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.
 
 
