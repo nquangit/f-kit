@@ -1,7 +1,8 @@
 import { createFileIoMonitorModule, type FileIoMonitorConfig } from "./analyze/file-io.js";
 import { monitorJniRegistrations, type JniRegistrationMonitor, type JniRegistrationMonitorOptions } from "./android/jni.js";
 import type { AgentContext } from "./core/agent.js";
-import { createLogger } from "./core/logger.js";
+import { colorize, styleText } from "./core/colors.js";
+import { createLogger, getLoggerOptions } from "./core/logger.js";
 import { serializeValue, type JsonValue } from "./core/serialization.js";
 import { attachNativeAddress } from "./native/hooks.js";
 import {
@@ -22,7 +23,7 @@ declare const console: {
 };
 
 const replApiBrand = Symbol.for("cinna.frida-kit.repl-api");
-const defaultGlobalNames = ["$fridaKit", "$cinnaFridaKit", "__cinnaFridaKitRepl"];
+const defaultGlobalNames = ["$fk", "$fridaKit", "$cinnaFridaKit", "__cinnaFridaKitRepl"];
 
 export interface ReplApiInstallOptions {
   globalName?: string;
@@ -318,15 +319,47 @@ function isSafeIdentifier(value: string): boolean {
 }
 
 function printHelp(entries: ReplHelpEntry[], globalName: string, query: string): void {
+  const colorEnabled = getLoggerOptions().color;
   const title = query.length === 0
-    ? `${globalName} REPL helpers`
-    : `${globalName} REPL helpers matching \"${query}\"`;
-  const lines = [title, "=".repeat(title.length)];
+    ? `${globalName} - Frida Kit REPL`
+    : `${globalName} - results for \"${query}\"`;
+  const lines = [
+    colorize(title, "magenta", colorEnabled, ["bold"]),
+    styleText("-".repeat(title.length), ["dim"], colorEnabled)
+  ];
+
+  let previousGroup = "";
   for (const entry of entries) {
-    lines.push("", entry.command, `  ${entry.description}`, `  Example: ${entry.example}`);
+    const group = helpGroup(entry.command);
+    if (group !== previousGroup) {
+      lines.push("", colorize(group, "yellow", colorEnabled, ["bold"]));
+      previousGroup = group;
+    }
+    lines.push(
+      `  ${colorize(entry.command, "cyan", colorEnabled, ["bold"])}`,
+      `    ${styleText(entry.description, ["dim"], colorEnabled)}`,
+      `    ${colorize("example", "green", colorEnabled)}  ${colorize(entry.example, "white", colorEnabled)}`
+    );
   }
   if (entries.length === 0) {
-    lines.push("", `No helper matched \"${query}\". Run ${globalName}.help() to list everything.`);
+    lines.push(
+      "",
+      colorize(`No helper matched \"${query}\".`, "red", colorEnabled, ["bold"]),
+      `Run ${colorize(`${globalName}.help()`, "cyan", colorEnabled)} to list everything.`
+    );
   }
   console.log(lines.join("\n"));
+}
+
+function helpGroup(command: string): string {
+  if (command.includes(".native.")) {
+    return "Native";
+  }
+  if (command.includes(".jni.")) {
+    return "JNI";
+  }
+  if (command.includes(".fileIo.")) {
+    return "File I/O";
+  }
+  return "General";
 }

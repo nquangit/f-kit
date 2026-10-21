@@ -98,12 +98,12 @@ Structured and combined mode use Frida 17's direct TypeScript compiler/watch sup
 After any generated agent loads, use the helpers directly from Frida's prompt:
 
 ```js
-$fridaKit.help()
-$fridaKit.native.modules("app")
-$fridaKit.help("file")
+$fk.help()
+$fk.native.modules("app")
+$fk.help("file")
 ```
 
-The single `$fridaKit` namespace avoids generic global names and does not overwrite an existing property.
+The short `$fk` namespace avoids generic global names and does not overwrite an existing property.
 
 Or register the command globally for local development:
 
@@ -137,7 +137,7 @@ import { createPassiveAnalysisModule } from "@cinna/frida-kit/analyze";
 - Logging is console-only by default: headers stay colored for quick scanning, while structured metadata prints as dim readable key/value blocks.
 - `frida-new-project` enables app-only passive native-module analysis by default and generates disabled file-I/O monitoring, observe-only detection hooks, root bypass, CA re-pinning, broad Java SSL-pinning bypass, and Flutter/Burp components.
 - Passive analysis uses a delayed, spawn-safe default profile; deep native and Java-wide scans are opt-in.
-- Native inspection, file-I/O tracing, and JNI helpers are available from `$fridaKit` in Frida's REPL; hook/monitor helpers never install anything unless called.
+- Native inspection, file-I/O tracing, and JNI helpers are available from `$fk` in Frida's REPL; hook/monitor helpers never install anything unless called.
 - `certRepinning` and `sslPinningBypass` are alternative TLS strategies. Enable one, not both.
 - Keep host `frida`/`frida-tools`, target `frida-server` or Gadget, and the bundled Frida package versions aligned.
 

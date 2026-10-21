@@ -42,7 +42,7 @@ All modes create:
 - copied library docs under `docs/`
 - `README.md`
 
-All generated agents expose `$fridaKit` directly in Frida's REPL. Run `$fridaKit.help()` after the agent is loaded to list available commands, descriptions, and small examples. The helpers are grouped under `$fridaKit.native`, `$fridaKit.jni`, and `$fridaKit.fileIo`; hook/monitor commands remain inactive until called.
+All generated agents expose `$fk` directly in Frida's REPL. Run `$fk.help()` after the agent is loaded to list available commands, descriptions, and small examples. The helpers are grouped under `$fk.native`, `$fk.jni`, and `$fk.fileIo`; hook/monitor commands remain inactive until called.
 
 Existing files are kept by default. Use `--force` to overwrite generated files.
 
