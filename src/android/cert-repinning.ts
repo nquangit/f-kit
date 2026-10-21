@@ -115,6 +115,7 @@ function installCertRepinningHook(options: InstallOptions): JavaMethodHookHandle
   const CertificateFactory = useClass("java.security.cert.CertificateFactory");
   const FileInputStream = useClass("java.io.FileInputStream");
   const BufferedInputStream = useClass("java.io.BufferedInputStream");
+  const X509Certificate = Java.use("java.security.cert.X509Certificate");
   const KeyStore = useClass("java.security.KeyStore");
   const TrustManagerFactory = useClass("javax.net.ssl.TrustManagerFactory");
   const SSLContext = useClass("javax.net.ssl.SSLContext");
@@ -138,9 +139,12 @@ function installCertRepinningHook(options: InstallOptions): JavaMethodHookHandle
     invoke(bufferedInputStream, "close");
   }
 
-  const certificateObject = asJavaObject(certificate);
+  const certificateInfo = Java.cast(
+    certificate as Java.Wrapper,
+    X509Certificate
+  ) as unknown as JavaObject;
   options.logger.info("custom CA certificate loaded", {
-    subject: String(invoke(certificateObject, "getSubjectDN"))
+    subject: readCertificateSubject(certificateInfo, options.logger)
   });
 
   const keyStoreType = invoke(KeyStore, "getDefaultType");
@@ -194,6 +198,17 @@ function installCertRepinningHook(options: InstallOptions): JavaMethodHookHandle
   }
 
   return hook;
+}
+
+function readCertificateSubject(certificate: JavaObject, logger: Logger): string | null {
+  try {
+    return String(invoke(certificate, "getSubjectX500Principal"));
+  } catch (error) {
+    logger.warn("custom CA loaded, but its subject could not be read", {
+      error: serializeError(error)
+    });
+    return null;
+  }
 }
 
 function useClass(className: string): JavaObject {
