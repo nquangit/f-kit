@@ -1,8 +1,14 @@
 {
-  "name": "@cinna/frida-kit",
-  "version": "0.1.0",
-  "description": "Reusable Frida 17+ TypeScript library and agent scaffold.",
-  "private": true,
+  "name": "@nquangit/f-kit",
+  "version": "0.2.0",
+  "description": "Reusable Frida 17+ TypeScript library and agent scaffold for Android and iOS.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nquangit/f-kit.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -21,6 +27,10 @@
     "./android": {
       "types": "./lib/android/index.d.ts",
       "import": "./lib/android/index.js"
+    },
+    "./ios": {
+      "types": "./lib/ios/index.d.ts",
+      "import": "./lib/ios/index.js"
     },
     "./flutter": {
       "types": "./lib/flutter/index.d.ts",
@@ -48,6 +58,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:lib": "tsc -p tsconfig.lib.json",
+    "prepack": "npm run build:lib",
     "build:agent": "node scripts/build-agent.mjs release",
     "build:agent:debug": "node scripts/build-agent.mjs debug",
     "smoke": "node scripts/smoke.mjs",
@@ -61,12 +72,14 @@
     "frida",
     "typescript",
     "android",
+    "ios",
     "instrumentation",
     "reverse-engineering"
   ],
   "license": "MIT",
   "dependencies": {
-    "frida-java-bridge": "^7.0.13"
+    "frida-java-bridge": "^7.0.13",
+    "frida-objc-bridge": "^8.0.6"
   },
   "devDependencies": {
     "@types/frida-gum": "^19.0.2",

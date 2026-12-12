@@ -1,6 +1,6 @@
 # Extending The Library
 
-Use this guide when adding new functions or modules to `@cinna/frida-kit`.
+Use this guide when adding new functions or modules to `@nquangit/f-kit`.
 
 ## Design Rules
 
@@ -17,7 +17,7 @@ Use this guide when adding new functions or modules to `@cinna/frida-kit`.
 
 1. Create the helper under `src/core/`.
 2. Export it from `src/core/index.ts`.
-3. If it is useful globally, it becomes available from `@cinna/frida-kit` through `src/index.ts`.
+3. If it is useful globally, it becomes available from `@nquangit/f-kit` through `src/index.ts`.
 4. Add docs to `docs/API_REFERENCE.md`.
 5. Run:
 
@@ -45,7 +45,7 @@ export function myCoreHelper(options: MyCoreOptions = {}): void {
 ## Add An Android Helper
 
 1. Create the helper under `src/android/`.
-2. In library source, import `frida-java-bridge` explicitly. In consumer projects, import `Java` from `@cinna/frida-kit` or `@cinna/frida-kit/android` when using kit helpers.
+2. In library source, import `frida-java-bridge` explicitly. In consumer projects, import `Java` from `@nquangit/f-kit` or `@nquangit/f-kit/android` when using kit helpers.
 3. Use `withJava()` for class access unless the caller is already inside `Java.perform()`.
 4. Export it from `src/android/index.ts`.
 5. Document it under the Android section.
@@ -69,6 +69,41 @@ export function installMyAndroidHook(options: MyAndroidOptions): void {
     const target = Java.use(options.className);
     logger.info("class ready", { className: options.className, target: target.$className });
   }, { logger });
+}
+```
+
+## Add An iOS Helper
+
+1. Create the helper under `src/ios/`.
+2. In library source, import `ObjC` from `./objc.js` so every helper shares the kit's `frida-objc-bridge` instance.
+3. Use `withObjC()` for guarded Objective-C access and `hookObjCMethod()` for method hooks.
+4. Return the `InvocationListener` or a teardown function for anything installed.
+5. Export the helper from `src/ios/index.ts`.
+6. Document it under the iOS section.
+
+Recommended shape:
+
+```ts
+import { createLogger, type Logger } from "../core/logger.js";
+import { ObjC, hookObjCMethod, withObjC } from "./objc.js";
+
+export interface MyIosOptions {
+  className: string;
+  method: string;
+  logger?: Logger;
+}
+
+export function installMyIosHook(options: MyIosOptions): InvocationListener | null {
+  const logger = options.logger ?? createLogger("ios.my-hook");
+  return withObjC(() => {
+    logger.debug("Objective-C runtime ready", { available: ObjC.available });
+    return hookObjCMethod({
+      className: options.className,
+      method: options.method,
+      callbacks: { onEnter() { logger.debug("entered"); } },
+      logger
+    });
+  }, { logger }) ?? null;
 }
 ```
 
@@ -170,7 +205,7 @@ For public package helpers:
 - `src/<area>/<helper>.ts` contains implementation.
 - `src/<area>/index.ts` exports it.
 - `src/index.ts` exports the area if top-level access is wanted.
-- `package.json` has an export entry when the area is imported as `@cinna/frida-kit/<area>`.
+- `package.json` has an export entry when the area is imported as `@nquangit/f-kit/<area>`.
 - `docs/API_REFERENCE.md` documents types, parameters, return values, and teardown behavior.
 
 For current-agent-only helpers:
@@ -188,7 +223,10 @@ npm run typecheck
 npm run build:lib
 npm run build:agent
 npm run build:agent:debug
+npm run smoke
 ```
+
+The smoke script stages bridge dependencies in `scripts/smoke.mjs`. When library source imports another bridge package, add its package name to `bridgePackages` or the isolated smoke bundle will not contain it.
 
 Also verify that expected output files exist:
 

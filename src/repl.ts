@@ -1,10 +1,13 @@
 import { createFileIoMonitorModule, type FileIoMonitorConfig } from "./analyze/file-io.js";
 import { Java, withJava, type JavaClassWrapper, type JavaMethodHookHandle } from "./android/java.js";
 import { monitorJniRegistrations, type JniRegistrationMonitor, type JniRegistrationMonitorOptions } from "./android/jni.js";
+import { getIosAppInfo, listObjCClasses, listObjCMethods, type IosAppInfo } from "./ios/inspection.js";
+import { ObjC, resolveObjCMethod, objcMethodLabel } from "./ios/objc.js";
 import type { AgentContext } from "./core/agent.js";
 import { colorize, styleText } from "./core/colors.js";
 import { createLogger, getLoggerOptions } from "./core/logger.js";
 import { serializeValue, type JsonValue } from "./core/serialization.js";
+import type { ObjCTraceOptions } from "./repl-format.js";
 import { attachNativeAddress } from "./native/hooks.js";
 import { safeHexdump, safeReadUtf8 } from "./native/memory.js";
 import {
@@ -22,7 +25,9 @@ import {
 import {
   createJavaBrowser,
   createNativeBrowser,
+  createObjCBrowser,
   traceNativeExport,
+  traceObjCMethod,
   type BrowseHooks,
   type BrowseNode
 } from "./repl-browse.js";
@@ -59,7 +64,9 @@ export interface FridaKitReplApi {
   readonly mods: BrowseNode;
   /** Tab-completable tree: `$fk.classes.java.io.File.exists.trace()`. */
   readonly classes: BrowseNode;
-  /** Detach every native and Java hook installed from the REPL. */
+  /** Tab-completable tree: `$fk.objc.NSFileManager.fileExistsAtPath_.trace()` (iOS). */
+  readonly objc: BrowseNode;
+  /** Detach every native, Java and Objective-C hook installed from the REPL. */
   unhookAll(): number;
   native: {
     modules(scope?: NativeModuleScope, options?: Omit<NativeModuleListOptions, "scope">): NativeModuleDetails[];
@@ -75,6 +82,14 @@ export interface FridaKitReplApi {
   java: {
     instances(className: string, max?: number): JavaClassWrapper[];
     fields(obj: JavaClassWrapper): JavaFieldDetails[];
+  };
+  ios: {
+    info(): IosAppInfo | null;
+    classes(name?: string | RegExp, scope?: NativeModuleScope): string[];
+    methods(className: string, name?: string | RegExp, inherited?: boolean): string[];
+    hook(className: string, method: string, callbacks: InvocationListenerCallbacks): InvocationListener | null;
+    trace(className: string, method: string | RegExp, options?: ObjCTraceOptions): number;
+    instances(className: string, max?: number): ObjC.Object[];
   };
   mem: {
     dump(address: string | NativePointer, length?: number): string;
@@ -115,8 +130,13 @@ const helpEntries: ReplHelpEntry[] = [
     example: "$fridaKit.classes.java.io.File.exists.trace({ backtrace: true })"
   },
   {
+    command: "$fridaKit.objc.<Class>.<method>",
+    description: "Tab-complete Objective-C methods (iOS). `- foo:bar:` is foo_bar_, `+ foo` is $foo; trace() accepts { backtrace, maxPerSecond, describe }.",
+    example: "$fridaKit.objc.NSFileManager.fileExistsAtPath_.trace()"
+  },
+  {
     command: "$fridaKit.unhookAll()",
-    description: "Detach every native and Java hook installed from the REPL (mods, classes, native.hook).",
+    description: "Detach every native, Java and Objective-C hook installed from the REPL (mods, classes, objc, native.hook, ios).",
     example: "$fridaKit.unhookAll()"
   },
   {
@@ -153,6 +173,36 @@ const helpEntries: ReplHelpEntry[] = [
     command: "$fridaKit.java.fields(obj)",
     description: "Read declared fields and values from an object and its superclasses through java.lang.Object.",
     example: "$fridaKit.java.fields($fridaKit.java.instances(\"com.example.Target\", 1)[0])"
+  },
+  {
+    command: "$fridaKit.ios.info()",
+    description: "Read bundle id, version, bundle/home paths and OS version of the iOS app.",
+    example: "$fridaKit.ios.info()"
+  },
+  {
+    command: "$fridaKit.ios.classes([name], [scope])",
+    description: "List Objective-C classes; scope is app by default, all includes system frameworks.",
+    example: "$fridaKit.ios.classes(/pinning|jailbreak/i)"
+  },
+  {
+    command: "$fridaKit.ios.methods(className, [name], [inherited])",
+    description: "List `- selector` / `+ selector` method names of one class (own methods unless inherited is true).",
+    example: "$fridaKit.ios.methods(\"NSURLSession\", /task/i)"
+  },
+  {
+    command: "$fridaKit.ios.hook(className, method, callbacks)",
+    description: "Attach Interceptor callbacks to an Objective-C method; args[0] is self, args[2] the first argument.",
+    example: "$fridaKit.ios.hook(\"NSFileManager\", \"- fileExistsAtPath:\", { onEnter(args) { console.log(new ObjC.Object(args[2])); } })"
+  },
+  {
+    command: "$fridaKit.ios.trace(className, method, [options])",
+    description: "Trace one method (`- sel:` / `+ sel` / bare selector) or every own method matching a RegExp; returns the hook count.",
+    example: "$fridaKit.ios.trace(\"NSURLSession\", /^- dataTask/)"
+  },
+  {
+    command: "$fridaKit.ios.instances(className, [max])",
+    description: "Return up to max live instances from ObjC.chooseSync (default 20).",
+    example: "$fridaKit.ios.instances(\"NSURLSession\", 5)"
   },
   {
     command: "$fridaKit.mem.dump(address, [length])",
@@ -300,6 +350,7 @@ export function installReplApi(
     },
     mods: createNativeBrowser(browseHooks),
     classes: createJavaBrowser(browseHooks),
+    objc: createObjCBrowser(browseHooks),
     unhookAll() {
       return detachNativeHooks() + detachJavaHooks();
     },
@@ -365,6 +416,44 @@ export function installReplApi(
         return fields;
       }
     },
+    ios: {
+      info() {
+        return getIosAppInfo(logger);
+      },
+      classes(name, scope = "app") {
+        return listObjCClasses({ name, scope });
+      },
+      methods(className, name, inherited = false) {
+        return listObjCMethods(className, { name, inherited });
+      },
+      hook(className, method, callbacks) {
+        const resolved = requireObjCMethod(className, method);
+        return hookNative(resolved.implementation, callbacks);
+      },
+      trace(className, method, traceOptions = {}) {
+        const targets = typeof method === "string"
+          ? [method]
+          : listObjCMethods(className, { name: method });
+        let traced = 0;
+        for (const target of targets) {
+          if (traceObjCMethod(requireObjCMethod(className, target), browseHooks, traceOptions) !== null) {
+            traced += 1;
+          }
+        }
+        return traced;
+      },
+      instances(className, max = 20) {
+        const limit = nonNegativeInteger(max, "max");
+        if (limit === 0 || !ObjC.available) {
+          return [];
+        }
+        const klass = ObjC.classes[className];
+        if (klass === undefined) {
+          throw new Error(`Objective-C class not loaded: ${className}`);
+        }
+        return ObjC.chooseSync(klass).slice(0, limit);
+      }
+    },
     mem: {
       dump(address, length = 128) {
         const pointer = typeof address === "string" ? ptr(address) : address;
@@ -422,7 +511,8 @@ export function installReplApi(
     writable: false
   });
 
-  shareJavaBridgeWithRepl();
+  shareBridgeWithRepl("Java", Java);
+  shareBridgeWithRepl("ObjC", ObjC);
   registerQuickCommands(api, browseHooks);
 
   context.addTeardown(() => {
@@ -460,7 +550,7 @@ function registerQuickCommands(api: FridaKitReplApi, hooks: BrowseHooks): void {
   register("fk", 0, (topic?: string) => {
     api.help(topic);
     console.log("\nQuick commands: .mods [filter] | .exports <module> [filter] | .trace <module> <export> [argCount]"
-      + " | .dump <address> [length] | .classes <filter> | .jtrace <class> <method> | .unhook");
+      + " | .dump <address> [length] | .classes <filter> | .jtrace <class> <method> | .otrace <class> <method> | .unhook");
     return undefined;
   });
   register("mods", 0, (filter?: string) =>
@@ -477,6 +567,9 @@ function registerQuickCommands(api: FridaKitReplApi, hooks: BrowseHooks): void {
   register("dump", 1, (address: string, length?: string) =>
     api.mem.dump(address, length === undefined ? 128 : quickInteger(length, "length", false)));
   register("classes", 1, (filter: string) => {
+    if (ObjC.available && !Java.available) {
+      return listObjCClasses({ scope: "all", name: filter, maxResults: 500 });
+    }
     const found: string[] = [];
     withJava(() => {
       for (const className of Java.enumerateLoadedClassesSync()) {
@@ -503,18 +596,34 @@ function registerQuickCommands(api: FridaKitReplApi, hooks: BrowseHooks): void {
     }, { logger: hooks.logger, now: true });
     return `${traced} overload(s) of ${className}.${method} traced`;
   });
+  register("otrace", 2, (className: string, method: string) => {
+    const traced = api.ios.trace(className, method);
+    return `${traced} method(s) of ${className} traced`;
+  });
   register("unhook", 0, () => `${api.unhookAll()} hook(s) removed`);
 }
 
 /**
- * Frida's REPL defines a lazy `Java` getter that loads a second copy of the bridge. Pointing it at the
- * kit's instance keeps one bridge, so `Java.use()` typed in the REPL and kit hooks see each other.
+ * Frida's REPL defines lazy `Java`/`ObjC` getters that load a second copy of each bridge. Pointing them at
+ * the kit's instances keeps one bridge, so `Java.use()`/`ObjC.classes` typed in the REPL and kit hooks
+ * see each other.
  */
-function shareJavaBridgeWithRepl(): void {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Java");
+function shareBridgeWithRepl(name: "Java" | "ObjC", bridge: unknown): void {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
   if (descriptor === undefined || (descriptor.get !== undefined && descriptor.configurable === true)) {
-    Object.defineProperty(globalThis, "Java", { value: Java, configurable: true, enumerable: true, writable: true });
+    Object.defineProperty(globalThis, name, { value: bridge, configurable: true, enumerable: true, writable: true });
   }
+}
+
+function requireObjCMethod(className: string, method: string) {
+  if (!ObjC.available) {
+    throw new Error("Objective-C runtime is not available in this process");
+  }
+  const resolved = resolveObjCMethod(className, method);
+  if (resolved === null) {
+    throw new Error(`Objective-C method not found: ${objcMethodLabel(className, method)}`);
+  }
+  return resolved;
 }
 
 function selectGlobalName(preferred: string | undefined): string {
@@ -595,10 +704,14 @@ function helpGroup(command: string): string {
   if (command.includes(".java.")) {
     return "Java";
   }
+  if (command.includes(".ios.")) {
+    return "iOS";
+  }
   if (command.includes(".mem.")) {
     return "Memory";
   }
-  if (command.includes(".mods.") || command.includes(".classes.") || command.includes(".unhookAll")) {
+  if (command.includes(".mods.") || command.includes(".classes.") || command.includes(".objc.")
+    || command.includes(".unhookAll")) {
     return "Browse (tab completion)";
   }
   return "General";

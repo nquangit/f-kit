@@ -1,5 +1,7 @@
 import { Java, installJavaMethodHook, type JavaMethodHookHandle, type JavaMethodImplementation } from "./android/java.js";
 import type { Logger } from "./core/logger.js";
+import { listObjCClasses } from "./ios/inspection.js";
+import { ObjC, objcMethodLabel, resolveObjCMethod, type ResolvedObjCMethod } from "./ios/objc.js";
 import { serializeError, type JsonValue } from "./core/serialization.js";
 import {
   createTraceLimiter,
@@ -7,10 +9,14 @@ import {
   formatJavaBacktrace,
   formatJavaValue,
   formatNativeArguments,
+  formatObjCArguments,
+  formatObjCReturnValue,
   resolveJavaTraceOptions,
   resolveNativeTraceOptions,
+  resolveObjCTraceOptions,
   type JavaTraceOptions,
-  type NativeTraceOptions
+  type NativeTraceOptions,
+  type ObjCTraceOptions
 } from "./repl-format.js";
 
 /**
@@ -36,6 +42,16 @@ export interface JavaMethodNode {
   overloads: string[][];
   hook(implementation: JavaMethodImplementation, overload?: string[]): number;
   trace(options?: JavaTraceOptions): number;
+}
+
+export interface ObjCMethodNode {
+  className: string;
+  /** Frida-style name: `"- fileExistsAtPath:"`. */
+  method: string;
+  types: string;
+  address: NativePointer;
+  hook(callbacks: InvocationListenerCallbacks): InvocationListener | null;
+  trace(options?: ObjCTraceOptions): InvocationListener | null;
 }
 
 export interface BrowseHooks {
@@ -330,4 +346,141 @@ function runJava<T>(fn: () => T, fallback: T, logger: Logger): T {
     logger.error("Java REPL helper failed", serializeError(error));
   }
   return result;
+}
+
+/**
+ * `$fk.objc.<Class>.<method>`: instance methods `- foo:bar:` appear as `foo_bar_`, class methods
+ * `+ foo` as `$foo`, and `$class` returns the `ObjC.classes` wrapper.
+ */
+export function createObjCBrowser(hooks: BrowseHooks): BrowseNode {
+  let entries: Entries = new Map();
+  let loadedAt = 0;
+  const load = (): Entries => {
+    // shortcut: the class list is refreshed at most every 10 s, like the Java browser.
+    if (Date.now() - loadedAt > classListTtlMs) {
+      entries = new Map();
+      if (ObjC.available) {
+        try {
+          for (const className of listObjCClasses({ scope: "all" })) {
+            const key = toCompletionKey(className);
+            if (!entries.has(key)) {
+              entries.set(key, () => objcClassNode(className, hooks));
+            }
+          }
+        } catch (error) {
+          hooks.logger.error("Objective-C class enumeration failed", serializeError(error));
+        }
+      }
+      loadedAt = Date.now();
+    }
+    return entries;
+  };
+  return browseNode(load, () => ({
+    hint: "$fk.objc.<Class>.<method>.trace()",
+    available: ObjC.available
+  }));
+}
+
+/** `- foo:bar:` -> `foo_bar_`, `+ foo` -> `$foo`. */
+export function objcMethodKey(method: string): string {
+  const match = /^([+-])\s*(.+)$/.exec(method.trim());
+  const selector = (match?.[2] ?? method).replace(/[^\w$]/g, "_");
+  return match?.[1] === "+" ? `$${selector}` : selector;
+}
+
+function objcClassNode(className: string, hooks: BrowseHooks): BrowseNode {
+  let methods: Entries | null = null;
+  return browseNode(() => {
+    if (methods === null) {
+      const loaded: Entries = new Map([["$class", () => ObjC.classes[className] ?? null]]);
+      let names: string[] = [];
+      try {
+        names = [...(ObjC.classes[className]?.$ownMethods ?? [])].sort();
+      } catch (error) {
+        hooks.logger.debug("Objective-C method enumeration failed", { className, error: serializeError(error) });
+      }
+      for (const name of names) {
+        const key = objcMethodKey(name);
+        if (!loaded.has(key)) {
+          loaded.set(key, () => objcMethodNode(className, name, hooks));
+        }
+      }
+      methods = loaded;
+    }
+    return methods;
+  }, () => ({ className, hint: "<method>.trace() / .hook(callbacks) / $class" }));
+}
+
+function objcMethodNode(className: string, method: string, hooks: BrowseHooks): ObjCMethodNode | null {
+  const resolved = resolveObjCMethod(className, method);
+  if (resolved === null) {
+    return null;
+  }
+  return {
+    className,
+    method: resolved.method,
+    types: resolved.types,
+    address: resolved.implementation,
+    hook: callbacks => hooks.hookNative(resolved.implementation, callbacks),
+    trace: options => traceObjCMethod(resolved, hooks, options)
+  };
+}
+
+/** Logs calls to one Objective-C method with arguments formatted from its type encoding. */
+export function traceObjCMethod(
+  resolved: ResolvedObjCMethod,
+  hooks: BrowseHooks,
+  options: ObjCTraceOptions = {}
+): InvocationListener | null {
+  const settings = resolveObjCTraceOptions(options);
+  const label = objcMethodLabel(resolved.className, resolved.method);
+  const shouldLog = createTraceLimiter(settings.maxPerSecond, label, hooks.logger);
+  const enabled = Symbol("frida-kit-objc-trace-enabled");
+  // +alloc/+new and copy results may be placeholders whose -description raises (class clusters).
+  const returnsUninitialized = /^(alloc|new|copy|mutableCopy)/.test(resolved.selector);
+  return hooks.hookNative(resolved.implementation, {
+    onEnter(args) {
+      const state = this as InvocationContext & Record<symbol, boolean>;
+      state[enabled] = shouldLog();
+      if (!state[enabled]) {
+        return;
+      }
+      const metadata: Record<string, unknown> = {
+        // Never describe self: -description on a half-initialized object can crash the target.
+        self: describeSelf(args[0]),
+        args: formatObjCArguments(args, resolved.types, settings.describe),
+        thread: this.threadId
+      };
+      if (settings.backtrace) {
+        try {
+          metadata.backtrace = Thread.backtrace(this.context, Backtracer.ACCURATE)
+            .slice(0, 8)
+            .map(address => safeString(DebugSymbol.fromAddress(address)));
+        } catch (error) {
+          metadata.backtrace = [`<backtrace failed: ${safeString(error)}>`];
+        }
+      }
+      hooks.logger.info(`-> ${label}`, metadata);
+    },
+    onLeave(retval) {
+      const state = this as InvocationContext & Record<symbol, boolean>;
+      if (state[enabled]) {
+        hooks.logger.info(`<- ${label}`, {
+          retval: formatObjCReturnValue(retval, resolved.types, settings.describe && !returnsUninitialized),
+          thread: this.threadId
+        });
+      }
+    }
+  });
+}
+
+function describeSelf(self: NativePointer): string {
+  if (self.isNull()) {
+    return "nil";
+  }
+  try {
+    return `<${new ObjC.Object(self).$className} ${self}>`;
+  } catch {
+    return safeString(self);
+  }
 }

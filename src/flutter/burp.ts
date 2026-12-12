@@ -81,12 +81,12 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
     platformBits
   });
 
-  const libc = Process.getModuleByName("libc.so");
-  const connect = libc.getExportByName("connect");
-  const getaddrinfo = libc.getExportByName("getaddrinfo");
+  const { connect, getaddrinfo } = resolveSocketExports();
+  // BSD (iOS) sockaddr starts with a one-byte sa_len before a one-byte sa_family; bionic uses a u16 family.
+  const bsdSockaddr = Process.platform === "darwin";
 
-  options.logger.debug("libc exports resolved", {
-    libc: libc.base,
+  options.logger.debug("socket exports resolved", {
+    platform: Process.platform,
     connect,
     getaddrinfo
   });
@@ -94,7 +94,7 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
   listeners.push(Interceptor.attach(connect, {
     onEnter(args) {
       const sockaddr = args[1];
-      if (sockaddr.isNull() || sockaddr.readU16() !== afInet) {
+      if (sockaddr.isNull() || readSockaddrFamily(sockaddr, bsdSockaddr) !== afInet) {
         return;
       }
 
@@ -180,6 +180,26 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
   return listeners;
 }
 
+function resolveSocketExports(): { connect: NativePointer; getaddrinfo: NativePointer } {
+  if (Process.platform === "darwin") {
+    // libSystem re-exports both from libsystem_kernel/libsystem_info.
+    return {
+      connect: Module.getGlobalExportByName("connect"),
+      getaddrinfo: Module.getGlobalExportByName("getaddrinfo")
+    };
+  }
+  const libc = Process.getModuleByName("libc.so");
+  return {
+    connect: libc.getExportByName("connect"),
+    getaddrinfo: libc.getExportByName("getaddrinfo")
+  };
+}
+
+function readSockaddrFamily(sockaddr: NativePointer, bsd: boolean): number {
+  return bsd ? sockaddr.add(1).readU8() : sockaddr.readU16();
+}
+
+// struct addrinfo has the BSD field order (ai_canonname before ai_addr) on both bionic and Darwin.
 function readIpv4sFromAddrinfo(output: NativePointer, platformBits: number): number[] {
   const ips: number[] = [];
   let entry = output.readPointer();

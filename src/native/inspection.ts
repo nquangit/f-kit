@@ -52,13 +52,19 @@ export interface NativeAddressDetails {
   symbol: string | null;
 }
 
+// Paths are compared lower-cased, so "/system/" also covers iOS "/System/Library/...".
 const systemPathPrefixes = [
   "/apex/",
   "/system/",
   "/system_ext/",
   "/vendor/",
   "/product/",
-  "/odm/"
+  "/odm/",
+  "/usr/lib/",
+  "/developer/",
+  "/private/preboot/",
+  "/var/jb/",
+  "/private/var/jb/"
 ];
 
 const appPathPrefixes = [
@@ -70,9 +76,12 @@ const appPathPrefixes = [
   "/mnt/expand/"
 ];
 
+// iOS app bundles live under .../Containers/Bundle/Application/<UUID>/ on devices and simulators.
+const appPathMarkers = ["/containers/bundle/application/"];
+
 /**
  * Returns loaded modules without performing symbol enumeration. `scope: "app"`
- * uses Android install/data paths and optional package-specific paths.
+ * uses Android install/data paths, iOS app bundle paths and optional package-specific paths.
  */
 export function listNativeModules(options: NativeModuleListOptions = {}): NativeModuleDetails[] {
   const scope = options.scope ?? "all";
@@ -126,14 +135,16 @@ export function isAppNativeModule(
     return true;
   }
 
-  if (!appPathPrefixes.some(prefix => path.startsWith(prefix))) {
+  if (!appPathPrefixes.some(prefix => path.startsWith(prefix))
+    && !appPathMarkers.some(marker => path.includes(marker))) {
     return false;
   }
 
   // Instrumentation helpers are commonly injected from these locations and are
-  // not application-owned even though they live under /data.
+  // not application-owned even though they live under the app paths.
   return !path.includes("/re.frida.server/")
     && !path.includes("/frida-gadget")
+    && !path.includes("/fridagadget")
     && !path.startsWith("/data/local/tmp/");
 }
 

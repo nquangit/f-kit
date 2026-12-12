@@ -12,6 +12,7 @@ npm run typecheck
 npm run build:lib
 npm run build:agent
 npm run build:agent:debug
+npm run smoke
 ```
 
 Important outputs:
@@ -21,11 +22,13 @@ Important outputs:
 - `dist/agent.js`: bundled current agent.
 - `dist/agent.debug.js`: bundled current agent with embedded source-map data.
 
+Reusable source is grouped under `src/core/`, `src/android/`, `src/ios/`, `src/flutter/`, `src/native/`, and `src/analyze/`. The smoke run checks the iOS public surface, Objective-C parsing and REPL behavior without an Objective-C runtime, iOS module idle behavior, and iOS app-module path classification.
+
 Run `npm run build:lib` again after every change under `src/` before using the library from another project.
 
 ## Store And Reuse The Library
 
-The package name is `@cinna/frida-kit`. Its package entrypoints point to `lib/`, so the library must be built before another project imports it.
+The package name is `@nquangit/f-kit`. Its package entrypoints point to `lib/`, so the library must be built before another project imports it.
 
 Fastest scaffold path:
 
@@ -49,7 +52,7 @@ cd D:\Me\PEN\Mobile\frida_base
 npm link
 
 cd D:\Path\To\Another\FridaProject
-npm link @cinna/frida-kit
+npm link @nquangit/f-kit
 ```
 
 Alternative tarball:
@@ -60,7 +63,7 @@ npm run build:lib
 npm pack
 
 cd D:\Path\To\Another\FridaProject
-npm install --save-dev D:\Me\PEN\Mobile\frida_base\cinna-frida-kit-0.1.0.tgz
+npm install --save-dev D:\Me\PEN\Mobile\frida_base\nquangit-f-kit-0.2.0.tgz
 ```
 
 ## Minimal Consumer Project
@@ -74,7 +77,7 @@ npm install
 npm run dev -- -U -f <package.name>
 ```
 
-Edit `agent/scratch.js` for quick experiments and keep reusable code in TypeScript modules. For the standalone JavaScript workflow, initialize with `--mode simple`; its generated builder injects `Java` and `FridaKit` into `agent/main.js`.
+Edit `agent/scratch.js` for quick experiments and keep reusable code in TypeScript modules. For the standalone JavaScript workflow, initialize with `--mode simple`; its generated builder injects `Java`, `ObjC`, and `FridaKit` into `agent/main.js`.
 
 The other project should also be a Frida TypeScript project with `frida-compile`, TypeScript, and Frida Gum types.
 
@@ -87,7 +90,7 @@ The other project should also be a Frida TypeScript project with `frida-compile`
     "build:agent:debug": "frida-compile agent/index.ts -o dist/agent.debug.js"
   },
   "devDependencies": {
-    "@cinna/frida-kit": "file:D:/Me/PEN/Mobile/frida_base",
+    "@nquangit/f-kit": "file:D:/Me/PEN/Mobile/frida_base",
     "@types/frida-gum": "^19.0.2",
     "frida-compile": "^19.0.5",
     "typescript": "^5.9.3"
@@ -122,9 +125,10 @@ import {
   createLogger,
   runAgent,
   type AgentModule
-} from "@cinna/frida-kit";
-import { Java, withJava } from "@cinna/frida-kit/android";
-import { createFlutterBurpModule } from "@cinna/frida-kit/flutter";
+} from "@nquangit/f-kit";
+import { Java, withJava } from "@nquangit/f-kit/android";
+import { withObjC } from "@nquangit/f-kit/ios";
+import { createFlutterBurpModule } from "@nquangit/f-kit/flutter";
 
 const logger = createLogger("other-project");
 
@@ -134,6 +138,13 @@ const androidModule: AgentModule = {
     withJava(() => {
       context.logger.info("Java is ready");
     }, { logger: context.logger });
+  }
+};
+
+const iosModule: AgentModule = {
+  name: "ios-ready",
+  setup(context) {
+    withObjC(() => context.logger.info("Objective-C is ready"), { logger: context.logger });
   }
 };
 
@@ -152,6 +163,7 @@ runAgent({
   mirrorLogsToHost: false
 }, [
   androidModule,
+  iosModule,
   flutterBurpModule
 ]);
 ```
@@ -162,6 +174,8 @@ Build and load:
 npm run typecheck
 npm run build:agent
 frida -U -f <package.name> -l dist/agent.js
+# iOS:
+frida -U -f <bundle.id> -l dist/agent.js
 ```
 
 ## Import Paths
@@ -169,17 +183,18 @@ frida -U -f <package.name> -l dist/agent.js
 Use the smallest import path that matches the helper:
 
 ```ts
-import { createLogger, runAgent } from "@cinna/frida-kit";
-import { Java, withJava, hookJavaMethod } from "@cinna/frida-kit/android";
-import { startFlutterBurp } from "@cinna/frida-kit/flutter";
-import { attachExport, safeReadUtf8 } from "@cinna/frida-kit/native";
+import { createLogger, runAgent } from "@nquangit/f-kit";
+import { Java, withJava, hookJavaMethod } from "@nquangit/f-kit/android";
+import { ObjC, withObjC, hookObjCMethod } from "@nquangit/f-kit/ios";
+import { startFlutterBurp } from "@nquangit/f-kit/flutter";
+import { attachExport, safeReadUtf8 } from "@nquangit/f-kit/native";
 ```
 
 ## Current Agent
 
 This repository also contains its own active agent:
 
-- `agent/index.ts`: starts runtime, Android, and bypass modules.
+- `agent/index.ts`: starts runtime, Android, the `ios-objc` readiness module, and bypass modules.
 - `agent/config.ts`: central config for current target values.
 - `agent/modules/bypass-ssl.ts`: converted `bypass_ssl.ts` logic using the library helpers.
 

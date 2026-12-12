@@ -2,7 +2,7 @@ import { LogLevel, type AgentConfig } from "../src/index.js";
 import type { BypassSslConfig } from "./modules/bypass-ssl.js";
 
 export const agentConfig: AgentConfig = {
-  name: "cinna-frida-kit-agent",
+  name: "f-kit-agent",
   logLevel: LogLevel.Debug,
   mirrorLogsToHost: false,
   waitForParameters: true,

@@ -21,7 +21,7 @@ export function createRpcState(name: string, values: Record<string, unknown> = {
 
 export function registerRpcExports(
   extraExports: RpcExportMap = {},
-  state: RpcState = createRpcState("cinna-frida-kit")
+  state: RpcState = createRpcState("f-kit")
 ): RpcExportMap {
   const defaults: RpcExportMap = {
     init(stage: unknown, parameters: unknown) {

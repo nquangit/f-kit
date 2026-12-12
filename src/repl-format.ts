@@ -1,4 +1,5 @@
 import { Java } from "./android/java.js";
+import { ObjC, baseObjCType, parseObjCTypeEncoding } from "./ios/objc.js";
 import type { Logger } from "./core/logger.js";
 import { safeHexdump, safeReadUtf8 } from "./native/memory.js";
 
@@ -20,6 +21,13 @@ export interface NativeTraceOptions {
 export interface JavaTraceOptions {
   backtrace?: boolean;
   maxPerSecond?: number;
+}
+
+export interface ObjCTraceOptions {
+  backtrace?: boolean;
+  maxPerSecond?: number;
+  /** Call -description on object arguments and return values. Defaults to true; self is never described. */
+  describe?: boolean;
 }
 
 export interface ResolvedNativeTraceOptions {
@@ -56,6 +64,140 @@ export function resolveJavaTraceOptions(options: JavaTraceOptions = {}): Require
     backtrace: options.backtrace ?? false,
     maxPerSecond: positiveInteger(options.maxPerSecond ?? defaultMaxPerSecond, "maxPerSecond")
   };
+}
+
+export function resolveObjCTraceOptions(options: ObjCTraceOptions = {}): Required<ObjCTraceOptions> {
+  return {
+    backtrace: options.backtrace ?? false,
+    maxPerSecond: positiveInteger(options.maxPerSecond ?? defaultMaxPerSecond, "maxPerSecond"),
+    describe: options.describe ?? true
+  };
+}
+
+const maxDescriptionLength = 200;
+
+/**
+ * Formats Objective-C method arguments from Interceptor args using the method's type encoding.
+ * Floating-point arguments travel in vector registers on arm64, so they are skipped when mapping the
+ * remaining integer/pointer arguments; anything after a by-value struct is reported as unknown.
+ */
+export function formatObjCArguments(args: InvocationArguments, types: string, describe: boolean): string[] {
+  const encodings = parseObjCTypeEncoding(types).slice(3);
+  const values: string[] = [];
+  let register = 2;
+  let reliable = true;
+  for (const encoding of encodings) {
+    const kind = baseObjCType(encoding)[0];
+    if (!reliable || register > 7) {
+      // Apple arm64 packs stack arguments by natural size, so only x0-x7 map 1:1 to args[].
+      values.push("<?>");
+    } else if (kind === "f" || kind === "d" || kind === "D") {
+      values.push(`<${kind === "f" ? "float" : "double"}>`);
+    } else if (kind === "{" || kind === "(") {
+      values.push("<struct>");
+      reliable = false;
+    } else {
+      values.push(formatObjCValue(args[register], encoding, describe));
+      register += 1;
+    }
+  }
+  return values;
+}
+
+export function formatObjCReturnValue(retval: NativePointer, types: string, describe: boolean): string {
+  const encoding = parseObjCTypeEncoding(types)[0] ?? "^v";
+  const kind = baseObjCType(encoding)[0];
+  if (kind === "v") {
+    return "void";
+  }
+  if (kind === "f" || kind === "d" || kind === "D" || kind === "{" || kind === "(") {
+    return `<${kind === "f" ? "float" : kind === "{" || kind === "(" ? "struct" : "double"}>`;
+  }
+  return formatObjCValue(retval, encoding, describe);
+}
+
+/** Formats one register-sized value according to its Objective-C type encoding. */
+export function formatObjCValue(value: NativePointer, encoding: string, describe: boolean): string {
+  try {
+    const base = baseObjCType(encoding);
+    switch (base[0]) {
+      case "@": {
+        if (value.isNull()) {
+          return "nil";
+        }
+        if (base.startsWith("@?")) {
+          return `<block ${value}>`;
+        }
+        const object = new ObjC.Object(value);
+        const className = object.$className;
+        // NSProxy subclasses forward -description and can raise; an NSException would abort the target.
+        if (!describe || isProxyObject(object)) {
+          return `<${className} ${value}>`;
+        }
+        const description = object.toString();
+        const text = description.length > maxDescriptionLength
+          ? `${description.slice(0, maxDescriptionLength)}…`
+          : description;
+        return `(${className}) ${JSON.stringify(text)}`;
+      }
+      case "#":
+        return value.isNull() ? "Nil" : new ObjC.Object(value).toString();
+      case ":":
+        return value.isNull() ? "NULL" : ObjC.selectorAsString(value);
+      case "*":
+        return value.isNull() ? "NULL" : JSON.stringify(value.readCString());
+      case "B":
+        return (value.toInt32() & 0xff) !== 0 ? "YES" : "NO";
+      case "c":
+        return String((value.toInt32() << 24) >> 24);
+      case "C":
+        return String(value.toInt32() & 0xff);
+      case "s":
+        return String((value.toInt32() << 16) >> 16);
+      case "S":
+        return String(value.toInt32() & 0xffff);
+      // ObjC encodes `l`/`L` as 32-bit even on LP64, where `long` itself is encoded as `q`.
+      case "i":
+      case "l":
+        return String(value.toInt32());
+      case "I":
+      case "L":
+        return String(value.toUInt32());
+      case "q":
+        return formatSigned64(value);
+      case "Q":
+        return value.toString(10);
+      default:
+        return safeString(value);
+    }
+  } catch (error) {
+    return `<format failed: ${safeString(error)}>`;
+  }
+}
+
+/** Two's-complement 64-bit value from a register, using pointer arithmetic only. */
+export function formatSigned64(value: NativePointer): string {
+  if (Process.pointerSize === 4) {
+    return String(value.toInt32());
+  }
+  return value.compare(ptr("0x8000000000000000")) >= 0
+    ? `-${ptr(0).sub(value).toString(10)}`
+    : value.toString(10);
+}
+
+function isProxyObject(object: ObjC.Object): boolean {
+  try {
+    let klass: ObjC.Object | null = object.$class;
+    while (klass !== null) {
+      if (klass.$className === "NSProxy") {
+        return true;
+      }
+      klass = klass.$superClass;
+    }
+  } catch {
+    return true;
+  }
+  return false;
 }
 
 export function createTraceLimiter(maxPerSecond: number, label: string, logger: Logger): () => boolean {

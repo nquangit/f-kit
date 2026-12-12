@@ -4,12 +4,13 @@ This reference covers the package exports and the current agent-local module.
 
 ## Entry Points
 
-- `@cinna/frida-kit`: exports core, Android, Flutter, and native helpers.
-- `@cinna/frida-kit/core`: exports only core helpers.
-- `@cinna/frida-kit/android`: exports Android Java helpers.
-- `@cinna/frida-kit/flutter`: exports Flutter helpers.
-- `@cinna/frida-kit/native`: exports native module, memory, and hook helpers.
-- `@cinna/frida-kit/analyze`: exports passive analysis and observe-only detection hook modules.
+- `@nquangit/f-kit`: exports core, Android, iOS, Flutter, native, and analysis helpers.
+- `@nquangit/f-kit/core`: exports only core helpers.
+- `@nquangit/f-kit/android`: exports Android Java helpers.
+- `@nquangit/f-kit/ios`: exports iOS Objective-C, inspection, SSL-pinning bypass, and jailbreak-bypass helpers.
+- `@nquangit/f-kit/flutter`: exports Flutter helpers.
+- `@nquangit/f-kit/native`: exports native module, memory, and hook helpers.
+- `@nquangit/f-kit/analyze`: exports passive analysis and observe-only detection hook modules.
 
 ## Frida REPL Helpers
 
@@ -24,11 +25,11 @@ $fk.state("analysisNativeModules")
 
 Only one namespace is added to `globalThis`; generic names such as `help`, `modules`, `hook`, and `state` are never installed globally. The preferred name is `$fk`. If it already belongs to another script, installation falls back to `$fridaKit`, `$cinnaFridaKit`, then a reserved `__cinnaFridaKitRepl` name (with a numeric suffix if necessary), without overwriting any existing property. Startup logging reports the actual selected name, and `globalName` exposes it.
 
-The namespace groups commands under `native`, `jni`, and `fileIo`. `$fk.help()` prints these groups with colored commands, descriptions, and examples; it follows the logger's `color` option, so `color: false` produces plain text. Native hooks, the JNI registration monitor, and file-I/O tracing are installed only when their REPL functions are called, and are connected to the agent teardown lifecycle.
+The namespace groups commands under `native`, `jni`, `fileIo`, `java`, and `ios`. `$fk.help()` prints these groups with colored commands, descriptions, and examples; it follows the logger's `color` option, so `color: false` produces plain text. Native, Java, and Objective-C hooks, the JNI registration monitor, and file-I/O tracing are installed only when their REPL functions are called, and are connected to the agent teardown lifecycle.
 
-### Tab completion: `$fk.mods` and `$fk.classes`
+### Tab completion: `$fk.mods`, `$fk.classes`, and `$fk.objc`
 
-Frida's REPL completes `<expr>.<Tab>` by listing `Object.getOwnPropertyNames(<expr>)`. These two namespaces are lazy Proxy trees built for that, so every level completes:
+Frida's REPL completes `<expr>.<Tab>` by listing `Object.getOwnPropertyNames(<expr>)`. These namespaces are lazy Proxy trees built for that, so every level completes:
 
 ```js
 $fk.mods.<Tab>                       // loaded modules; "libc.so" -> libc_so, "libfoo-jni.so" -> libfoo_jni_so
@@ -43,10 +44,14 @@ $fk.classes.java.io.File.exists.overloads
 $fk.classes.java.io.File.exists.trace()                  // every overload: log args and result
 $fk.classes.java.io.File.exists.hook(function () { return true; })
 $fk.classes.java.io.File.$use        // same as Java.use("java.io.File")
+
+$fk.objc.NSFileManager.<Tab>         // own Objective-C methods and $class
+$fk.objc.NSFileManager.fileExistsAtPath_.trace()
+$fk.objc.NSFileManager.$class        // same as ObjC.classes.NSFileManager
 $fk.unhookAll()                      // detach every hook installed from the REPL
 ```
 
-Printing a node shows a short summary (`toJSON`), not the whole subtree. The loaded-class list is cached for 10 s, so classes loaded later appear on the next refresh. When two module or export names sanitize to the same key, only the first is listed; use `$fk.native.functions()` for the other. The agent also points the REPL's global `Java` at the kit's bridge instance, so `Java.use()` typed at the prompt and the kit's hooks share one bridge instead of loading a second copy.
+Objective-C instance selectors map `- foo:bar:` to `foo_bar_`; class selectors map `+ foo` to `$foo`. Printing a node shows a short summary (`toJSON`), not the whole subtree. The loaded-class list is cached for 10 s, so classes loaded later appear on the next refresh. When two module, export, or method names sanitize to the same key, only the first is listed; use the direct inspection APIs for the other. The agent points the REPL globals `Java` and `ObjC` at the kit's bridge instances, so prompt expressions and kit hooks do not load separate bridge copies.
 
 ### Quick commands (frida-tools REPL)
 
@@ -57,12 +62,15 @@ A line that starts with `.` is a frida-tools quick command: the line is split li
 .mods [filter]                       module names
 .exports <module> [filter]           "name address" for exported functions
 .trace <module> <export> [argCount]  e.g. .trace libc.so open 2
-.classes <filter>                    loaded Java classes (max 500)
+.classes <filter>                    loaded Java classes, or Objective-C classes on iOS (max 500)
 .jtrace <class> <method>             e.g. .jtrace java.io.File exists
+.otrace <class> <method>             e.g. .otrace NSFileManager -fileExistsAtPath:
 .unhook                              same as $fk.unhookAll()
 ```
 
 Frida's own `%autoperform on` wraps each typed expression in `Java.performNow`, so `Java.use(...)` works at the prompt without a `Java.perform` wrapper.
+
+On iOS, `$fk.ios.info()` reads bundle metadata; `classes()`, `methods()`, and `instances()` inspect the Objective-C runtime; `hook()` installs raw callbacks; and `trace()` traces one selector or own methods matching a `RegExp`. Objective-C trace options are `{ backtrace?: boolean, maxPerSecond?: number, describe?: boolean }`; `describe` defaults to `true`. `.otrace <class> <method>` uses the same trace path. All hooks installed through `$fk.objc`, `$fk.ios`, or `.otrace` are detached by `$fk.unhookAll()` and agent teardown.
 
 Use `installReplApi(context, options?)` when composing an agent manually. Simple mode installs it through `FridaKit.start()`; generated structured and combined entries call it after `runAgent()`.
 
@@ -74,6 +82,11 @@ Native exports accept either the old argument count or an options object. Java m
 $fk.mods.libtarget_so.encrypt.trace(2);
 $fk.mods.libtarget_so.encrypt.trace({ argCount: 4, backtrace: true, maxPerSecond: 50, threadId: 1234, hex: { arg: 0, length: 64 } });
 $fk.classes.com.example.Target.send.trace({ backtrace: true });
+$fk.objc.NSFileManager.fileExistsAtPath_.trace({ backtrace: true, describe: true });
+$fk.ios.trace("NSURLSession", /^- dataTask/, { maxPerSecond: 20 });
+$fk.ios.classes(/session/i);          // app-owned classes by default
+$fk.ios.methods("NSURLSession", /task/i, true);
+$fk.ios.instances("NSURLSession", 5);
 
 const target = $fk.java.instances("com.example.Target", 20)[0];   // Java.choose, stops at max
 $fk.java.fields(target);                                          // declared fields up to java.lang.Object
@@ -104,13 +117,13 @@ Every lookup has a 1 s timeout and returns no completions on error, so the promp
 
 ### Simple JavaScript Facade
 
-`createSimpleApi()` creates the facade injected as the lexical `FridaKit` identifier by simple-project build wrappers. `startSimpleAgent(options?)` starts the same facade directly from a module. The wrapper deliberately does not overwrite Frida CLI's potentially read-only global `Java` property.
+`createSimpleApi()` creates the facade injected as the lexical `FridaKit` identifier by simple-project build wrappers. `startSimpleAgent(options?)` starts the same facade directly from a module. The wrapper injects the kit's shared `Java` and `ObjC` bridge instances as lexical identifiers and deliberately does not overwrite Frida CLI's potentially read-only globals.
 
 ```js
 const agent = FridaKit.start({
   name: "target-agent",
   logging: { enabled: true, level: "debug" },
-  analyzer: { enabled: true, includeAndroid: true },
+  analyzer: { enabled: true, includeAndroid: true, includeIos: true },
   detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
   fileIo: { enabled: false, java: true, native: true, captureData: false },
   rootBypass: { enabled: false, javaHooks: true, nativeHooks: true },
@@ -125,6 +138,8 @@ const agent = FridaKit.start({
     webViewHooks: true,
     dynamicFallback: false
   },
+  iosSslPinningBypass: { enabled: false },
+  iosJailbreakBypass: { enabled: false },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -136,11 +151,12 @@ const agent = FridaKit.start({
 const log = agent.createLogger("hook");
 ```
 
-`logging`, `analyzer`, `detectionHooks`, and `fileIo` accept either a boolean or an options object. Logging defaults to enabled; the other components default to disabled when omitted. `rootBypass`, `certRepinning`, `sslPinningBypass`, and `flutterBurp` accept `false` or their module config. `certRepinning` and `sslPinningBypass` both replace `SSLContext.init`; enabling both logs a warning. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
+`logging`, `analyzer`, `detectionHooks`, and `fileIo` accept either a boolean or an options object. Logging defaults to enabled; the other components default to disabled when omitted. `rootBypass`, `certRepinning`, `sslPinningBypass`, `iosSslPinningBypass`, `iosJailbreakBypass`, and `flutterBurp` accept `false` or their module config. `certRepinning` and `sslPinningBypass` both replace `SSLContext.init`; enabling both logs a warning. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
 
 `SimpleApi` exposes:
 
 - `Java`: the kit's shared `frida-java-bridge` instance
+- `ObjC`: the kit's shared `frida-objc-bridge` instance
 - `start(options?)`: start one simple agent
 - `createLogger(namespace)`: create a logger before or after startup
 - `getState()`: return current state or `null`
@@ -148,6 +164,7 @@ const log = agent.createLogger("hook");
 - `isStarted()`: report whether the facade has an active agent
 - native inspection helpers: `listNativeModules`, `listAppNativeModules`, `printNativeModules`, `listNativeFunctions`, `searchNativeFunctions`, `printNativeFunctions`, `findJniFunctions`, and `attachNativeAddress`
 - `monitorJniRegistrations(options?)`: start the opt-in Android `RegisterNatives` monitor
+- iOS inspection helpers: `getIosAppInfo`, `listObjCClasses`, and `listObjCMethods`
 
 `SimpleAgent` exposes its `context`, root `logger`, `createLogger(namespace)`, `getState()`, and idempotent `stop()` methods. Passive analysis is a one-time collection operation. Java detection hooks are observe-only and restore the implementations they still own when stopped.
 
@@ -233,7 +250,7 @@ type AgentTeardown = () => void;
 
 Default resolved agent settings:
 
-- `name`: `cinna-frida-kit`
+- `name`: `f-kit`
 - `logLevel`: `info`
 - `mirrorLogsToHost`: `false`
 - `runtime`: `{}`
@@ -442,7 +459,7 @@ Checks whether Frida globals like `Process`, `Interceptor`, and `Module` exist.
 
 Creates a passive module that logs app/runtime analysis without changing behavior. Default generated projects enable it after a short startup delay so spawn is not held up by analysis.
 
-The safe default profile includes process/runtime details, Android package metadata when Java is available, loaded native modules, thread entrypoints, and heuristic signals from native module names. Export, import, symbol, Java-class, and Java-method enumeration are opt-in because these wider scans can be expensive or unstable in some Android processes.
+The safe default profile includes process/runtime details, Android package metadata when Java is available, iOS bundle metadata when Objective-C is available, loaded native modules, thread entrypoints, and heuristic signals from native module names. The iOS result is stored as `analysisIosApp`. Signal rules include jailbreak names such as Cydia, Sileo, Dopamine, and palera1n, plus instrumentation names such as Substrate, Substitute, libhooker, ElleKit, and TweakInject. Export, import, symbol, Java-class, and Java-method enumeration are opt-in because these wider scans can be expensive or unstable in some processes.
 
 ### `createDetectionHooksModule(config?): AgentModule`
 
@@ -456,6 +473,7 @@ interface PassiveAnalysisConfig {
   delayMs?: number;
   includeProcess?: boolean;
   includeAndroid?: boolean;
+  includeIos?: boolean;
   includeNativeModules?: boolean;
   includeThreads?: boolean;
   includeSignals?: boolean;
@@ -474,7 +492,7 @@ interface PassiveAnalysisConfig {
 }
 ```
 
-The default `delayMs` is `500`, and `nativeModuleScope` defaults to `"app"`. Use `"all"` when system/APEX/vendor libraries are relevant; `appPackageName` and `appNativePaths` can refine app ownership. Native deep-scan flags and both Java-wide scan flags default to `false`. Console collection output is capped by `maxLogItems` (default `40`), while complete results remain available in agent state. Enable one scan source at a time when investigating a target, starting with Java classes, native exports, or native imports. Symbol enumeration is normally the most expensive option.
+The default `delayMs` is `500`; `includeIos` defaults to `true`, and `nativeModuleScope` defaults to `"app"`. Use `"all"` when system/APEX/vendor libraries are relevant; `appPackageName` and `appNativePaths` can refine app ownership. Native deep-scan flags and both Java-wide scan flags default to `false`. Console collection output is capped by `maxLogItems` (default `40`), while complete results remain available in agent state. Enable one scan source at a time when investigating a target, starting with Java classes, native exports, or native imports. Symbol enumeration is normally the most expensive option.
 
 At Frida's prompt, call `$fk.native.modules("all")` for an uncapped current list or `$fk.native.modules("app")` for app-owned modules. Use `$fk.state("analysisNativeModules")` to retrieve the passive-analysis snapshot. A host controller may call RPC `getStateValue("analysisNativeModules")` (Python exposes this as `script.exports_sync.get_state_value("analysisNativeModules")`).
 
@@ -515,7 +533,7 @@ Signal records are heuristic indicators, not proof that a control is active.
 Named export of the `frida-java-bridge` instance used by the kit's Android helpers. Consumer projects should import this value when using `withJava()` so `Java.perform()` and `Java.use()` share the same bridge instance.
 
 ```ts
-import { Java, withJava } from "@cinna/frida-kit/android";
+import { Java, withJava } from "@nquangit/f-kit/android";
 ```
 
 ### `createAndroidCertRepinningModule(config): AgentModule`
@@ -696,11 +714,219 @@ Loose wrapper type for dynamic Java classes.
 type JavaMethodImplementation = (this: unknown, ...args: unknown[]) => unknown;
 ```
 
+## iOS
+
+### `ObjC`
+
+Named export of the `frida-objc-bridge` instance used by the kit's iOS helpers. Import this value so direct `ObjC.classes` access and kit hooks share one bridge instance. Accessing the export does not install hooks.
+
+```ts
+import { ObjC, withObjC } from "@nquangit/f-kit/ios";
+
+withObjC(() => console.log(ObjC.classes.NSBundle.mainBundle()));
+```
+
+### `withObjC<T>(fn: () => T, options?: WithObjCOptions): T | undefined`
+
+Runs `fn` synchronously when the Objective-C runtime is available. It logs callback errors and returns `undefined` when unavailable or when the callback throws. It does not install hooks and needs no teardown.
+
+### `useObjCClass(className: string, logger?: Logger): ObjC.Object | null`
+
+Returns a loaded class wrapper, or `null` when Objective-C or the class is unavailable. It does not install hooks.
+
+```ts
+const fileManager = useObjCClass("NSFileManager");
+```
+
+### `resolveObjCMethod(className: string, method: string): ResolvedObjCMethod | null`
+
+Resolves `"- selector:"`, `"+ selector"`, or a bare selector without hooking it. A bare selector tries the instance method first. The result contains `className`, the normalized Frida-style `method`, `selector`, `kind`, `implementation`, and Objective-C `types` encoding.
+
+```ts
+const target = resolveObjCMethod("NSFileManager", "- fileExistsAtPath:");
+```
+
+### `hookObjCMethod(options: HookObjCMethodOptions): InvocationListener | null`
+
+Attaches `Interceptor` callbacks to the method's current implementation. `args[0]` is `self`, `args[1]` is `_cmd`, and method arguments start at `args[2]`. It returns `null` when the class, method, or attach operation is unavailable. Call `listener.detach()` directly, or return/store the listener in an agent module so teardown detaches it.
+
+```ts
+const listener = hookObjCMethod({
+  className: "NSFileManager",
+  method: "- fileExistsAtPath:",
+  callbacks: {
+    onEnter(args) {
+      console.log(readObjCString(args[2]));
+    }
+  }
+});
+
+listener?.detach();
+```
+
+### `objcMethodLabel(className: string, method: string): string`
+
+Formats a selector as an Objective-C label, for example `objcMethodLabel("NSFileManager", "- fileExistsAtPath:")` returns `-[NSFileManager fileExistsAtPath:]`. It does not install hooks.
+
+### `readObjCString(pointer: NativePointer): string | null`
+
+Reads an `NSString *`, or another Objective-C object's description. It returns `null` for `nil`, an unavailable runtime, or an unreadable object. It does not install hooks.
+
+### `parseObjCTypeEncoding(types: string): string[]`
+
+Splits an Objective-C type encoding into the return type, `self`, `_cmd`, and argument encodings while removing stack offsets. For example, `parseObjCTypeEncoding("B24@0:8@16")` returns `["B", "@", ":", "@"]`. It does not install hooks.
+
+### `baseObjCType(encoding: string): string`
+
+Removes Objective-C type qualifiers such as `r`, `n`, and `o`. It does not install hooks.
+
+### `getIosAppInfo(logger?: Logger): IosAppInfo | null`
+
+Reads bundle and process metadata through `NSBundle` and `NSProcessInfo`. It returns `null` outside an Objective-C process or when inspection fails. It does not install hooks.
+
+```ts
+interface IosAppInfo {
+  bundleIdentifier: string | null;
+  name: string | null;
+  version: string | null;
+  build: string | null;
+  executable: string | null;
+  minimumOSVersion: string | null;
+  bundlePath: string | null;
+  homePath: string | null;
+  tmpPath: string | null;
+  osVersion: string | null;
+}
+
+const info = getIosAppInfo();
+```
+
+### `listObjCClasses(options?: ObjCClassListOptions): string[]`
+
+Lists loaded Objective-C classes without installing hooks. `scope` defaults to `"app"`; use `"all"` to include system frameworks. `name` accepts a substring or `RegExp`, `maxResults` limits the sorted result, and `appPaths` adds app-owned module prefixes.
+
+```ts
+const classes = listObjCClasses({ scope: "app", name: /session/i, maxResults: 100 });
+```
+
+### `listObjCMethods(className: string, options?: ObjCMethodListOptions): string[]`
+
+Lists sorted Frida-style method names such as `- selector:` and `+ selector`. It returns an empty array when Objective-C is unavailable and throws when the requested class is not loaded. `name` filters by substring or `RegExp`; `inherited` defaults to `false`. It does not install hooks.
+
+```ts
+const methods = listObjCMethods("NSURLSession", { name: /task/i, inherited: true });
+```
+
+### `createIosSslPinningBypassModule(config?: IosSslPinningBypassConfig): AgentModule`
+
+Creates an enabled-by-default lifecycle module. Setup can install four independent hook groups:
+
+- SecTrust: makes `SecTrustEvaluateWithError`, `SecTrustEvaluate`, and `SecTrustGetTrustResult` report success.
+- BoringSSL: forces `SSL_VERIFY_NONE` in the system `libboringssl.dylib` custom-verify setters and supplies a PSK identity when none exists.
+- Delegate challenges: scans app-owned classes at setup. When an `NSURLSession` or `WKWebView` delegate receives a server-trust challenge, the module hooks the invoke function of the app's own completion-handler block and rewrites that one call to `UseCredential` with `+[NSURLCredential credentialForTrust:]`. The handler itself is never replaced, so a handler called after teardown runs with the app's own disposition instead of jumping into freed script memory. A handler the delegate copies to a new address (a stack block) keeps the app's disposition.
+- Libraries: disables AFNetworking `AFSecurityPolicy` pinning and allows TrustKit `TSKPinningValidator` connections when those classes are loaded.
+
+```ts
+createIosSslPinningBypassModule({
+  enabled: true,
+  delayMs: 0,
+  secTrustHooks: true,
+  boringSslHooks: true,
+  delegateHooks: true,
+  libraryHooks: true
+});
+```
+
+`agent.stop()` cancels pending setup, detaches installed listeners and releases credentials retained for challenges whose handler was never called.
+
+### `IosSslPinningBypassConfig`
+
+```ts
+interface IosSslPinningBypassConfig {
+  enabled?: boolean;
+  delayMs?: number;
+  secTrustHooks?: boolean;
+  boringSslHooks?: boolean;
+  delegateHooks?: boolean;
+  libraryHooks?: boolean;
+  appPaths?: string[];
+}
+```
+
+All four hook groups default to `true`, and `delayMs` defaults to `0`. `appPaths` adds module path prefixes used when finding app delegate classes.
+
+### `createIosJailbreakBypassModule(config?: IosJailbreakBypassConfig): AgentModule`
+
+Creates an enabled-by-default lifecycle module. Native hooks hide configured paths from `access`, `stat`, `lstat`, `fopen`, and `opendir`, and hide configured environment variables from `getenv`; the hot `open()` hook is optional. Other groups make `fork()` fail, rename matching dyld images, hide URL schemes, mask `NSFileManager` probes, and redirect `NSString` writes outside the sandbox to a missing path.
+
+```ts
+createIosJailbreakBypassModule({
+  enabled: true,
+  nativeHooks: true,
+  hotNativeHooks: false,
+  forkHook: true,
+  dyldHooks: true,
+  objcHooks: true
+});
+```
+
+`nativeHooks`, `forkHook`, `dyldHooks`, and `objcHooks` default to `true`; `hotNativeHooks` defaults to `false`, and `delayMs` defaults to `0`. Supplying `paths`, `urlSchemes`, `imagePatterns`, or `environmentVariables` replaces that built-in list. `agent.stop()` cancels pending setup, detaches listeners, reverts the `fork()` replacement, and releases retained Objective-C objects.
+
+### `IosJailbreakBypassConfig`
+
+```ts
+interface IosJailbreakBypassConfig {
+  enabled?: boolean;
+  delayMs?: number;
+  nativeHooks?: boolean;
+  hotNativeHooks?: boolean;
+  forkHook?: boolean;
+  dyldHooks?: boolean;
+  objcHooks?: boolean;
+  paths?: string[];
+  urlSchemes?: string[];
+  imagePatterns?: string[];
+  environmentVariables?: string[];
+}
+```
+
+### `defaultIosJailbreakPaths`, `defaultIosJailbreakUrlSchemes`, `defaultIosJailbreakImagePatterns`, `defaultIosJailbreakEnvironmentVariables`
+
+Readonly built-in lists used by `createIosJailbreakBypassModule()`. Passing the corresponding config property replaces, rather than extends, the relevant list. Reading these exports installs no hooks.
+
+### `createPathMatcher(paths: readonly string[]): (path: string) => boolean`
+
+Creates the path matcher used by the jailbreak bypass. Both the configured paths and the probed path go through `canonicalIosPath()`, then each configured path matches itself and everything below it. It installs no hooks.
+
+```ts
+const hidden = createPathMatcher(["/Applications/Cydia.app", "/private/var/stash"]);
+hidden("/applications/./cydia.app/Info.plist"); // true
+hidden("/var/stash"); // true: /var is /private/var
+```
+
+### `canonicalIosPath(path: string): string`
+
+Lower-cases (the iOS data volume is case-insensitive), collapses duplicate slashes, resolves `.` and `..`, and maps the `/var`, `/tmp` and `/etc` symlinks to `/private/var`, `/private/tmp` and `/private/etc`. Relative paths stay relative. It installs no hooks.
+
+### `isSandboxEscapePath(path: string): boolean`
+
+Returns `true` for an absolute write target outside every app container, the classic "can I write outside the sandbox?" probe: for example `/private/jailbreak.txt`, `/var/mobile/x.txt` or `/tmp/x`. Paths inside `.../Containers/Bundle/`, `.../Containers/Data/` or `.../Containers/Shared/` (devices and simulators), relative paths and `/dev/...` return `false`. It installs no hooks.
+
+### Known iOS limitations
+
+- Prefer spawn mode (`frida -U -f <bundle.id> -l dist/agent.js`). BoringSSL hooks affect only SSL contexts created after the hooks are installed.
+- Delegate challenge hooks scan app-owned classes once during setup. Classes loaded later are not added automatically.
+- `-description` is still called on traced Objective-C arguments by default (`describe: false` turns it off). `self`, `+alloc`/`+new`/copy results and `NSProxy` objects are never described, but an `NSException` raised by another object's `-description` would abort the target.
+- Flutter/Burp redirects IPv4 socket connections on iOS. It does not bypass Flutter TLS because Flutter's BoringSSL is statically linked into `Flutter.framework`.
+- Objective-C tracing cannot read floating-point arguments from `Interceptor`'s integer argument array. Arguments after a by-value struct, and arguments beyond the eighth integer register, are reported as unknown.
+- The jailbreak bypass does not include anti-debug hooks such as `sysctl` or `ptrace`.
+- The new iOS modules have passed host-side typecheck, build, and smoke checks, but have not yet been run on a physical iOS device.
+
 ## Flutter
 
 ### `startFlutterBurp(options): InvocationListener[]`
 
-Tracks `getaddrinfo()` for selected hosts and rewrites matching native `connect()` calls to a Burp listener.
+Tracks `getaddrinfo()` for selected hosts and rewrites matching IPv4 `connect()` calls to a Burp listener on Android or iOS. Darwin exports are resolved globally, and its BSD `sockaddr` layout with `sa_len` is handled explicitly.
 
 ```ts
 const listeners = startFlutterBurp({
@@ -747,7 +973,7 @@ interface FlutterBurpTarget {
 }
 ```
 
-`port` is metadata for logs/config; the redirect currently matches resolved IP.
+When `port` is set, the redirect requires both the resolved IPv4 address and the original port to match. IPv6 connections are not redirected.
 
 ### `InterceptHost`
 
@@ -762,7 +988,7 @@ Methods:
 
 ### Native inspection
 
-`listNativeModules(options?)` returns loaded modules and marks each item with `appOwned`. Set `scope: "app"` to keep application modules only. `listAppNativeModules()` is the shorthand, while `printNativeModules()` prints and returns the result.
+`listNativeModules(options?)` returns loaded modules and marks each item with `appOwned`. Set `scope: "app"` to keep application modules only. App ownership recognizes Android install/data paths and iOS `.../Containers/Bundle/Application/...` bundle paths. It excludes Frida Gadget and treats `/usr/lib/`, `/private/preboot/`, `/var/jb/`, and `/private/var/jb/` as system or jailbreak locations. `listAppNativeModules()` is the shorthand, while `printNativeModules()` prints and returns the result.
 
 ```ts
 printNativeModules({ scope: "all" });

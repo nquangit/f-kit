@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frida CLI with completions for @cinna/frida-kit."""
+"""Frida CLI with completions for @nquangit/f-kit."""
 
 from __future__ import annotations
 

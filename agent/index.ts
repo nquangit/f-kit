@@ -1,5 +1,7 @@
 import {
   Java,
+  ObjC,
+  getIosAppInfo,
   runAgent,
   type AgentModule,
   type AgentContext,
@@ -38,6 +40,20 @@ const androidModule: AgentModule = {
   }
 };
 
+const iosModule: AgentModule = {
+  name: "ios-objc",
+  setup(context: AgentContext) {
+    context.setState("objcAvailable", ObjC.available);
+
+    if (!ObjC.available) {
+      context.logger.info("Objective-C runtime not available; iOS helpers remain idle");
+      return;
+    }
+
+    context.logger.info("Objective-C runtime ready", getIosAppInfo(context.logger));
+  }
+};
+
 const bypassSslModule: AgentModule = {
   name: "bypass-ssl",
   setup(context) {
@@ -60,6 +76,7 @@ const bypassSslModule: AgentModule = {
 const context = runAgent(agentConfig, [
   runtimeModule,
   androidModule,
+  iosModule,
   bypassSslModule
 ]);
 

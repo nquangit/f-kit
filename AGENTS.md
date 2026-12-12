@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This repository is a TypeScript Frida 17+ helper kit and agent scaffold. Library source lives in `src/`, organized by domain: `core/`, `android/`, `flutter/`, `native/`, `analyze/`, and `types/`. The runnable Frida agent entry point is `agent/index.ts`, with agent modules under `agent/modules/` and runtime settings in `agent/config.ts`. Example scripts are in `examples/`, documentation is in `docs/`, build helpers are in `scripts/`, and the project initializer CLI is `bin/frida-new-project.mjs`. Generated output goes to `lib/` for the reusable package and `dist/` for bundled agent files.
+This repository is a TypeScript Frida 17+ helper kit and agent scaffold. Library source lives in `src/`, organized by domain: `core/`, `android/`, `ios/`, `flutter/`, `native/`, `analyze/`, and `types/`. The runnable Frida agent entry point is `agent/index.ts`, with agent modules under `agent/modules/` and runtime settings in `agent/config.ts`. Example scripts are in `examples/`, documentation is in `docs/`, build helpers are in `scripts/`, and the project initializer CLI is `bin/frida-new-project.mjs`. Generated output goes to `lib/` for the reusable package and `dist/` for bundled agent files.
 
 ## Build, Test, and Development Commands
 

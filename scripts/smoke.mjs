@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 
 const projectRoot = process.cwd();
+const bridgePackages = ["frida-java-bridge", "frida-objc-bridge"];
 const compiler = new frida.Compiler();
 const diagnostics = [];
 compiler.diagnostics.connect(items => diagnostics.push(...items));
@@ -71,11 +72,12 @@ async function buildSmokeAgent() {
     await Promise.all([
       cp(path.join(projectRoot, "src"), path.join(temporaryRoot, "src"), { recursive: true }),
       cp(path.join(projectRoot, "scripts", "smoke"), path.join(temporaryRoot, "scripts", "smoke"), { recursive: true }),
-      cp(path.join(nodeModules, "frida-java-bridge"), path.join(temporaryRoot, "node_modules", "frida-java-bridge"), { recursive: true }),
+      ...bridgePackages.map(name =>
+        cp(path.join(nodeModules, name), path.join(temporaryRoot, "node_modules", name), { recursive: true })),
       copyTextFile("package.json", temporaryRoot),
       copyTextFile("tsconfig.json", temporaryRoot)
     ]);
-    // shortcut: src currently has one package import; stage another package here if that changes.
+    // shortcut: only the bridge packages imported by src are staged; add any new package import here.
     return await compile(temporaryRoot);
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true });

@@ -17,7 +17,7 @@ export interface RuntimeInfo {
 }
 
 export const defaultAgentConfig: Required<AgentConfig> = {
-  name: "cinna-frida-kit",
+  name: "f-kit",
   logLevel: LogLevel.Info,
   mirrorLogsToHost: false,
   runtime: {},

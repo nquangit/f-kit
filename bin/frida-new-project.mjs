@@ -13,6 +13,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const kitPackage = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
+const kitScope = kitPackage.name.split("/")[0];
 
 const options = parseArgs(process.argv.slice(2));
 if (options.help) {
@@ -32,6 +34,10 @@ await mkdir(targetDir, { recursive: true });
 await writeProjectPackageJson(targetDir, projectName, kitPath, options);
 await writeTextFile(path.join(targetDir, "tsconfig.json"), renderTsconfig(options.mode), options.force);
 await writeGitignore(path.join(targetDir, ".gitignore"), options.force);
+if (options.link === "registry") {
+  // Scope mapping only; the read:packages token belongs in the user-level ~/.npmrc, never in the project.
+  await writeTextFile(path.join(targetDir, ".npmrc"), `${kitScope}:registry=https://npm.pkg.github.com\n`, options.force);
+}
 await writeTextFile(path.join(targetDir, "README.md"), renderReadme(projectName, options.mode), options.force);
 
 if (options.mode === "simple") {
@@ -132,8 +138,8 @@ function requireArg(args, index, optionName) {
 }
 
 function parseLinkMode(value) {
-  if (value !== "file" && value !== "none") {
-    throw new Error("--link must be either file or none");
+  if (value !== "file" && value !== "registry" && value !== "none") {
+    throw new Error("--link must be file, registry or none");
   }
   return value;
 }
@@ -182,7 +188,9 @@ function createPackageJson(name, kitRoot, linkMode) {
   };
 
   if (linkMode === "file") {
-    devDependencies["@cinna/frida-kit"] = `file:${toPosixPath(kitRoot)}`;
+    devDependencies[kitPackage.name] = `file:${toPosixPath(kitRoot)}`;
+  } else if (linkMode === "registry") {
+    devDependencies[kitPackage.name] = `^${kitPackage.version}`;
   }
 
   return {
@@ -332,11 +340,12 @@ function renderReadme(name, mode) {
   if (mode === "simple") {
     return `# ${name}
 
-Frida 17+ JavaScript project initialized by @cinna/frida-kit in simple mode.
+Frida 17+ Android/iOS JavaScript project initialized by @nquangit/f-kit in simple mode.
 
 ## Start Here
 
-Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, detection hooks, root bypass, TLS helpers, and Flutter/Burp in code.
+Edit agent/main.js. Normal Frida JavaScript can be pasted below the generated setup without imports or TypeScript conversion. Use FridaKit.start({...}) to configure logging, passive analysis, Android/iOS bypasses, TLS helpers, and Flutter/Burp in code.
+The iOS options are \`iosSslPinningBypass\` and \`iosJailbreakBypass\`; both are disabled in the generated agent.
 
 ## Build
 
@@ -356,6 +365,7 @@ npm run dev -- -U -f <package.name>
 ~~~
 
 Once the prompt appears, type \`$fk.help()\` to list the on-demand REPL commands with descriptions and examples.
+Use \`$fk.objc\` and \`$fk.ios\` for ObjC hooks, app info, classes, methods, and instances.
 
 Build a different JavaScript file with the same compatibility wrapper:
 
@@ -369,13 +379,15 @@ npm run build:agent -- examples/android-method-hook.js
 frida -U -f <package.name> -l dist/agent.js
 ~~~
 
+For iOS, replace \`<package.name>\` with the target bundle ID.
+
 ## Files
 
 - agent/main.js: plain JavaScript entrypoint and component configuration.
-- agent/globals.d.ts: editor completion for the injected Java and FridaKit identifiers.
+- agent/globals.d.ts: editor completion for the injected Java, ObjC, and FridaKit identifiers.
 - scripts/build-agent.mjs: release/debug/watch builder and JavaScript compatibility wrapper.
 - docs/PROJECT_SETUP.md: project-specific setup notes.
-- docs/API_REFERENCE.md: full @cinna/frida-kit API reference.
+- docs/API_REFERENCE.md: full @nquangit/f-kit API reference.
 
 For the advanced module-oriented scaffold, initialize with --mode structured.
 `;
@@ -384,7 +396,7 @@ For the advanced module-oriented scaffold, initialize with --mode structured.
   if (mode === "combined") {
     return `# ${name}
 
-Frida 17+ combined project initialized by \`@cinna/frida-kit\`: the full structured TypeScript agent plus one plain JavaScript scratch file.
+Frida 17+ Android/iOS combined project initialized by \`@nquangit/f-kit\`: the full structured TypeScript agent plus one plain JavaScript scratch file.
 
 ## Develop
 
@@ -396,8 +408,9 @@ npm run dev -- -U -f <package.name>
 \`\`\`
 
 Use \`agent/config.ts\` and \`agent/modules/\` for reusable structured code. Paste temporary JavaScript into \`agent/scratch.js\`; it is imported by the same agent and can optionally return a teardown function.
+The generated \`iosSslPinningBypass\` and \`iosJailbreakBypass\` options are disabled by default.
 
-At Frida's prompt, type \`$fk.help()\` for on-demand native, JNI, state, and file-I/O commands.
+At Frida's prompt, type \`$fk.help()\` for on-demand native, JNI, ObjC/iOS, state, and file-I/O commands.
 
 ## Production Build
 
@@ -406,6 +419,8 @@ npm run typecheck
 npm run build:agent
 frida -U -f <package.name> -l dist/agent.js
 \`\`\`
+
+For iOS, use the target bundle ID as \`<package.name>\`.
 
 ## Files
 
@@ -420,7 +435,7 @@ frida -U -f <package.name> -l dist/agent.js
 
   return `# ${name}
 
-Frida 17+ TypeScript project initialized by \`@cinna/frida-kit\`.
+Frida 17+ Android/iOS TypeScript project initialized by \`@nquangit/f-kit\`.
 
 ## Build
 
@@ -439,7 +454,7 @@ Frida 17 compiles the TypeScript entrypoint directly. Every argument after \`--\
 npm run dev -- -U -f <package.name>
 \`\`\`
 
-At Frida's prompt, type \`$fk.help()\` for on-demand native, JNI, state, and file-I/O commands.
+At Frida's prompt, type \`$fk.help()\` for on-demand native, JNI, ObjC/iOS, state, and file-I/O commands.
 
 ## Load
 
@@ -447,9 +462,12 @@ At Frida's prompt, type \`$fk.help()\` for on-demand native, JNI, state, and fil
 frida -U -f <package.name> -l dist/agent.js
 \`\`\`
 
+For iOS, use the target bundle ID as \`<package.name>\`.
+
 ## Default Analysis
 
-Generated agents enable passive app analysis by default. They log process details, Android package metadata, app-owned native modules, thread entrypoints, and heuristic Java/native indicators for technologies, root checks, debugger checks, and SSL pinning. Optional file-I/O monitoring and detection hooks are generated but disabled by default.
+Generated agents enable passive app analysis by default. They log process details, Android/iOS app metadata, app-owned native modules, thread entrypoints, and heuristic Java/ObjC/native indicators. Optional file-I/O monitoring, detection hooks, and Android/iOS bypasses are generated but disabled by default.
+The iOS bypass options are \`iosSslPinningBypass\` and \`iosJailbreakBypass\`.
 
 ## Files
 
@@ -458,7 +476,7 @@ Generated agents enable passive app analysis by default. They log process detail
 - \`agent/globals.d.ts\`: type-only Frida console declarations for TypeScript tooling; it emits no runtime code.
 - \`scripts/build-agent.mjs\`: release/debug bundler using Frida Compiler.
 - \`docs/PROJECT_SETUP.md\`: project-specific setup notes.
-- \`docs/API_REFERENCE.md\`: \`@cinna/frida-kit\` API reference.
+- \`docs/API_REFERENCE.md\`: \`@nquangit/f-kit\` API reference.
 - \`docs/EXTENDING.md\`: guide for adding future helpers.
 - \`docs/IMPLEMENTATION_GUIDE.md\`: upstream library implementation guide.
 `;
@@ -474,8 +492,10 @@ function renderAgentConfig(name) {
   type DetectionHooksConfig,
   type FileIoMonitorConfig,
   type FlutterBurpModuleConfig,
+  type IosJailbreakBypassConfig,
+  type IosSslPinningBypassConfig,
   type PassiveAnalysisConfig
-} from "@cinna/frida-kit";
+} from "@nquangit/f-kit";
 
 export interface ProjectConfig {
   agent: AgentConfig;
@@ -485,6 +505,8 @@ export interface ProjectConfig {
   rootBypass: AndroidRootBypassConfig;
   certRepinning: AndroidCertRepinningConfig;
   sslPinningBypass: AndroidSslPinningBypassConfig;
+  iosSslPinningBypass: IosSslPinningBypassConfig;
+  iosJailbreakBypass: IosJailbreakBypassConfig;
   flutterBurp: FlutterBurpModuleConfig;
 }
 
@@ -502,6 +524,7 @@ export const projectConfig: ProjectConfig = {
     delayMs: 500,
     includeProcess: true,
     includeAndroid: true,
+    includeIos: true,
     includeNativeModules: true,
     includeThreads: true,
     includeSignals: true,
@@ -557,6 +580,24 @@ export const projectConfig: ProjectConfig = {
     webViewHooks: true,
     dynamicFallback: false
   },
+  // iOS-only bypasses stay disabled until explicitly enabled.
+  iosSslPinningBypass: {
+    enabled: false,
+    delayMs: 0,
+    secTrustHooks: true,
+    boringSslHooks: true,
+    delegateHooks: true,
+    libraryHooks: true
+  },
+  iosJailbreakBypass: {
+    enabled: false,
+    delayMs: 0,
+    nativeHooks: true,
+    hotNativeHooks: false,
+    forkHook: true,
+    dyldHooks: true,
+    objcHooks: true
+  },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -584,6 +625,7 @@ installReplApi(context);
 try {
   const teardown = runScratch({
     Java,
+    ObjC,
     agent: context,
     log: createLogger(\`${"${context.config.name}"}:scratch\`)
   });
@@ -601,20 +643,24 @@ installReplApi(context);`;
 
 import {
   Java,
+  ObjC,
   createAndroidCertRepinningModule,
   createAndroidRootBypassModule,
   createAndroidSslPinningBypassModule,
   createDetectionHooksModule,
   createFileIoMonitorModule,
 ${combinedImports}  createFlutterBurpModule,
+  createIosJailbreakBypassModule,
+  createIosSslPinningBypassModule,
   createPassiveAnalysisModule,
   getRuntimeInfo,
   installReplApi,
   runAgent,
   withJava,
+  withObjC,
   type AgentContext,
   type AgentModule
-} from "@cinna/frida-kit";
+} from "@nquangit/f-kit";
 import { projectConfig } from "./config.js";
 ${scratchImport}
 
@@ -645,22 +691,43 @@ const androidModule: AgentModule = {
   }
 };
 
+const iosModule: AgentModule = {
+  name: "ios-objc",
+  setup(context: AgentContext) {
+    context.setState("objcAvailable", ObjC.available);
+
+    if (!ObjC.available) {
+      context.logger.info("ObjC runtime not available; iOS helpers remain idle");
+      return;
+    }
+
+    withObjC(() => {
+      context.logger.info("ObjC runtime ready", { available: ObjC.available });
+    }, { logger: context.logger });
+  }
+};
+
 const passiveAnalysisModule = createPassiveAnalysisModule(projectConfig.passiveAnalysis);
 const detectionHooksModule = createDetectionHooksModule(projectConfig.detectionHooks);
 const fileIoModule = createFileIoMonitorModule(projectConfig.fileIo);
 const rootBypassModule = createAndroidRootBypassModule(projectConfig.rootBypass);
 const certRepinningModule = createAndroidCertRepinningModule(projectConfig.certRepinning);
 const sslPinningBypassModule = createAndroidSslPinningBypassModule(projectConfig.sslPinningBypass);
+const iosSslPinningBypassModule = createIosSslPinningBypassModule(projectConfig.iosSslPinningBypass);
+const iosJailbreakBypassModule = createIosJailbreakBypassModule(projectConfig.iosJailbreakBypass);
 const flutterBurpModule = createFlutterBurpModule(projectConfig.flutterBurp);
 const modules: AgentModule[] = [
   runtimeModule,
   androidModule,
+  iosModule,
   passiveAnalysisModule,
   detectionHooksModule,
   fileIoModule,
   rootBypassModule,
   certRepinningModule,
   sslPinningBypassModule,
+  iosSslPinningBypassModule,
+  iosJailbreakBypassModule,
   flutterBurpModule
 ];
 
@@ -680,7 +747,7 @@ async function renderBuildAgentScript(mode) {
     )
     .replace(
       'const simpleKitImport = "../src/index.js";',
-      'const simpleKitImport = "@cinna/frida-kit";'
+      'const simpleKitImport = "@nquangit/f-kit";'
     );
 }
 
@@ -709,6 +776,7 @@ function renderSimpleAgent(name) {
     delayMs: 500,
     includeProcess: true,
     includeAndroid: true,
+    includeIos: true,
     includeNativeModules: true,
     includeThreads: true,
     includeSignals: true,
@@ -764,6 +832,24 @@ function renderSimpleAgent(name) {
     webViewHooks: true,
     dynamicFallback: false
   },
+  // iOS-only bypasses stay disabled until explicitly enabled.
+  iosSslPinningBypass: {
+    enabled: false,
+    delayMs: 0,
+    secTrustHooks: true,
+    boringSslHooks: true,
+    delegateHooks: true,
+    libraryHooks: true
+  },
+  iosJailbreakBypass: {
+    enabled: false,
+    delayMs: 0,
+    nativeHooks: true,
+    hotNativeHooks: false,
+    forkHook: true,
+    dyldHooks: true,
+    objcHooks: true
+  },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -781,10 +867,10 @@ const log = agent.createLogger("main");
 log.info("simple JavaScript agent ready");
 
 // After the script loads, type $fk.help() directly in Frida's REPL.
-// Example: $fk.native.modules("app")
+// Examples: $fk.native.modules("app"), $fk.ios.info()
 
 // Paste ordinary Frida JavaScript below this line. Existing scripts that call
-// Java.perform() can be pasted unchanged; Java and FridaKit are provided by the builder.
+// Java.perform() can be pasted unchanged; Java, ObjC, and FridaKit are provided by the builder.
 `;
 }
 
@@ -793,9 +879,10 @@ function renderSimpleGlobals() {
 export {};
 
 declare global {
-  const Java: typeof import("@cinna/frida-kit").Java;
-  const FridaKit: import("@cinna/frida-kit").SimpleApi;
-  const $fk: import("@cinna/frida-kit").FridaKitReplApi;
+  const Java: typeof import("@nquangit/f-kit").Java;
+  const ObjC: typeof import("@nquangit/f-kit").ObjC;
+  const FridaKit: import("@nquangit/f-kit").SimpleApi;
+  const $fk: import("@nquangit/f-kit").FridaKitReplApi;
 }
 `;
 }
@@ -805,7 +892,8 @@ function renderStructuredGlobals() {
 export {};
 
 declare global {
-  const $fk: import("@cinna/frida-kit").FridaKitReplApi;
+  const ObjC: typeof import("@nquangit/f-kit").ObjC;
+  const $fk: import("@nquangit/f-kit").FridaKitReplApi;
   const console: {
     log(...values: unknown[]): void;
     info(...values: unknown[]): void;
@@ -821,7 +909,7 @@ function renderScratchAgent() {
 // Paste quick Frida experiments inside runScratch(). Keep reusable code in
 // structured TypeScript modules and import those modules from agent/index.ts.
 
-export function runScratch({ Java, agent, log }) {
+export function runScratch({ Java, ObjC, agent, log }) {
   log.info("combined JavaScript scratch ready");
 
   // For one-off analysis, type $fk.help() directly in Frida's REPL.
@@ -832,6 +920,7 @@ export function runScratch({ Java, agent, log }) {
   //   const Target = Java.use("com.example.Target");
   //   log.info("Target loaded", { className: Target.$className });
   // });
+  // ObjC.schedule(ObjC.mainQueue, function () { log.info("ObjC ready"); });
 
   // Optionally return a function; agent.stop() will call it during teardown.
   return undefined;
@@ -861,7 +950,7 @@ Java.perform(function () {
 }
 
 function renderAndroidExample() {
-  return `import { hookJavaMethod, withJava } from "@cinna/frida-kit/android";
+  return `import { hookJavaMethod, withJava } from "@nquangit/f-kit/android";
 
 export function installAndroidMethodHookExample(): void {
   withJava(() => {
@@ -878,7 +967,7 @@ export function installAndroidMethodHookExample(): void {
 }
 
 function renderFlutterExample() {
-  return `import { startFlutterBurp } from "@cinna/frida-kit/flutter";
+  return `import { startFlutterBurp } from "@nquangit/f-kit/flutter";
 
 export function installFlutterBurpExample(): InvocationListener[] {
   return startFlutterBurp({
@@ -900,7 +989,7 @@ This project was initialized by frida-new-project in simple JavaScript mode.
 
 ## Edit And Build
 
-Put ordinary Frida JavaScript in agent/main.js. The build wrapper injects the Frida 17 Java bridge as Java and the typed helper facade as FridaKit before evaluating your script.
+Put ordinary Frida JavaScript in agent/main.js. The build wrapper injects the Frida 17 bridges as Java and ObjC, plus the typed helper facade as FridaKit, before evaluating your script.
 
 ~~~powershell
 npm install
@@ -908,6 +997,8 @@ npm run typecheck
 npm run build:agent
 frida -U -f <package.name> -l dist/agent.js
 ~~~
+
+On iOS, use the target bundle ID as \`<package.name>\`.
 
 For edit-run development, pass all normal Frida arguments after --. The runner builds once, watches agent/main.js, and Frida auto-reloads dist/agent.debug.js:
 
@@ -927,7 +1018,7 @@ npm run build:agent -- examples/android-method-hook.js
 const agent = FridaKit.start({
   name: "${name}-agent",
   logging: { enabled: true, level: "debug" },
-  analyzer: { enabled: true, includeAndroid: true },
+  analyzer: { enabled: true, includeAndroid: true, includeIos: true },
   detectionHooks: { enabled: false, root: true, debugger: true, ssl: true },
   rootBypass: { enabled: false, javaHooks: true, nativeHooks: true },
   certRepinning: {
@@ -938,6 +1029,8 @@ const agent = FridaKit.start({
     enabled: false,
     dynamicFallback: false
   },
+  iosSslPinningBypass: { enabled: false },
+  iosJailbreakBypass: { enabled: false },
   flutterBurp: {
     enabled: false,
     burpHost: "127.0.0.1",
@@ -949,21 +1042,21 @@ const agent = FridaKit.start({
 const log = agent.createLogger("my-hook");
 ~~~
 
-logging defaults to enabled. The analyzer, detection hooks, root bypass, TLS helpers, and Flutter Burp default to disabled when omitted. Use either certRepinning or sslPinningBypass, not both. The dynamic SSL fallback remains disabled unless explicitly enabled.
+logging defaults to enabled. The analyzer, detection hooks, Android/iOS bypasses, TLS helpers, and Flutter Burp default to disabled when omitted. Use either certRepinning or sslPinningBypass for Android, not both. The dynamic SSL fallback remains disabled unless explicitly enabled.
 
 The passive analyzer collects and logs information but does not change app behavior. Detection hooks are observe-only, call original implementations, and restore the Java overloads they still own when agent.stop() runs.
 
 ## Frida REPL Helpers
 
-After the agent loads, type \`$fk.help()\` at Frida's prompt. The namespace exposes state, native inspection/hooking, JNI discovery/monitoring, and file-I/O tracing without adding generic global function names. Hook and monitor helpers remain inactive until called.
+After the agent loads, type \`$fk.help()\` at Frida's prompt. Use \`$fk.objc.<Class>.<method>.trace()\` or \`$fk.ios\` for ObjC hooks, app info, classes, methods, and instances; \`.otrace\` and \`.classes\` provide quick commands. Hook and monitor helpers remain inactive until called.
 
 ## Paste Existing JavaScript
 
-Existing scripts can be pasted below the generated setup, including scripts that already contain Java.perform(function () { ... }). Do not add an import for Java; the compatibility wrapper supplies the same bridge instance used by the kit.
+Existing scripts can be pasted below the generated setup, including scripts that already use Java or ObjC. Do not import either bridge; the compatibility wrapper supplies the same instances used by the kit.
 
 ## Library Link
 
-The generated package.json links @cinna/frida-kit from:
+The generated package.json links @nquangit/f-kit from:
 
 ~~~text
 ${kitRoot}
@@ -995,9 +1088,11 @@ npm run dev -- -U -f <package.name>
 npm run dev -- -H 127.0.0.1:27042 -n <process.name> --runtime=v8
 \`\`\`
 
-Use \`agent/config.ts\` for logging, analysis, file-I/O, detection-hook, root-bypass, TLS, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, the running \`agent\` context, and \`log\`.
+Use \`agent/config.ts\` for logging, analysis, file-I/O, Android/iOS bypasses, TLS, and Flutter/Burp settings. Put reusable code in TypeScript modules. Put quick pasted snippets inside \`runScratch()\` in \`agent/scratch.js\`; it receives \`Java\`, \`ObjC\`, the running \`agent\` context, and \`log\`.
 
-For one-off commands, type \`$fk.help()\` directly at Frida's prompt. The namespace lists every REPL helper with a description and example.
+For one-off commands, type \`$fk.help()\` directly at Frida's prompt. Use \`$fk.objc\` and \`$fk.ios\` for ObjC/iOS work; quick commands include \`.otrace\` and \`.classes\`.
+
+The generated \`iosSslPinningBypass\` and \`iosJailbreakBypass\` options are disabled by default. iOS modules remain idle when ObjC is unavailable, just as Android modules remain idle without Java.
 
 Certificate re-pinning is disabled by default. Its \`certificatePath\` is on the target device and must be readable by the app process. It affects future Java \`SSLContext.init()\` calls, not native/Flutter TLS or every library-specific pinning implementation.
 
@@ -1009,9 +1104,11 @@ npm run build:agent
 frida -U -f <package.name> -l dist/agent.js
 \`\`\`
 
+On iOS, use the target bundle ID as \`<package.name>\`.
+
 ## Library Link
 
-The generated package links \`@cinna/frida-kit\` from \`${kitRoot}\`. After changing the kit, run \`npm run build:lib\` there before rebuilding this project.
+The generated package links \`@nquangit/f-kit\` from \`${kitRoot}\`. After changing the kit, run \`npm run build:lib\` there before rebuilding this project.
 `;
   }
 
@@ -1044,9 +1141,11 @@ frida -U -f <package.name> -l dist/agent.js
 
 ## Default Passive Analysis
 
-The generated agent enables \`projectConfig.passiveAnalysis\` by default. It logs process/runtime details, Android package metadata, app-owned native modules, thread entrypoints, and capped heuristic indicators for technologies, root/debug checks, instrumentation, and SSL pinning. Set \`nativeModuleScope: "all"\` to include system/vendor/APEX modules. These are passive signals only; they do not prove a control exists and they do not change app behavior.
+On iOS, use the target bundle ID as \`<package.name>\` in the load command above.
 
-Type \`$fk.help()\` at Frida's prompt to see the on-demand REPL API. Only the collision-guarded namespace is global; the individual helper names are not.
+The generated agent enables \`projectConfig.passiveAnalysis\` by default. It logs process/runtime details, Android/iOS app metadata, app-owned native modules, thread entrypoints, and capped heuristic indicators. Set \`nativeModuleScope: "all"\` to include system modules. These are passive signals only; they do not change app behavior.
+
+Type \`$fk.help()\` at Frida's prompt to see the on-demand REPL API. Use \`$fk.objc.<Class>.<method>.trace()\` and \`$fk.ios\` for ObjC/iOS work; quick commands include \`.otrace\` and \`.classes\`.
 
 \`projectConfig.fileIo\` is generated with \`enabled: false\`. Enable it only while tracing file access; content capture and backtraces remain separately configurable and bounded.
 
@@ -1056,13 +1155,17 @@ Type \`$fk.help()\` at Frida's prompt to see the on-demand REPL API. Only the co
 
 \`projectConfig.rootBypass\` and \`projectConfig.sslPinningBypass\` are disabled by default. Root bypass manages both Java and native checks. SSL bypass covers common Java libraries; keep its heuristic \`dynamicFallback\` off unless static hooks are insufficient. Use either SSL bypass or certificate re-pinning, not both.
 
+\`projectConfig.iosSslPinningBypass\` and \`projectConfig.iosJailbreakBypass\` are also disabled by default. iOS modules remain idle when the ObjC runtime is unavailable; Android modules likewise remain idle without Java.
+
 ## Android Bridge Imports
 
-When using kit helpers like \`withJava()\`, import \`Java\` from \`@cinna/frida-kit\` or \`@cinna/frida-kit/android\`. Avoid importing \`Java\` directly from \`frida-java-bridge\` in generated project modules, because that can create a second bridge instance whose class loader is not initialized.
+When using kit helpers like \`withJava()\`, import \`Java\` from \`@nquangit/f-kit\` or \`@nquangit/f-kit/android\`. Avoid importing \`Java\` directly from \`frida-java-bridge\` in generated project modules, because that can create a second bridge instance whose class loader is not initialized.
+
+For iOS helpers, import \`ObjC\` and \`withObjC()\` from \`@nquangit/f-kit\` or \`@nquangit/f-kit/ios\` so the agent uses the kit's single ObjC bridge instance.
 
 ## Library Link
 
-The generated \`package.json\` links \`@cinna/frida-kit\` from:
+The generated \`package.json\` links \`@nquangit/f-kit\` from:
 
 \`\`\`text
 ${kitRoot}
@@ -1082,7 +1185,7 @@ npm run build:agent
 Edit \`agent/config.ts\` for target-specific values. Passive analysis is enabled by default; detection hooks, bypass modules, certificate re-pinning, and Flutter Burp are disabled by default:
 
 \`\`\`ts
-passiveAnalysis: { enabled: true }
+passiveAnalysis: { enabled: true, includeAndroid: true, includeIos: true }
 detectionHooks: { enabled: false, root: true, debugger: true, ssl: true }
 rootBypass: { enabled: false, javaHooks: true, nativeHooks: true }
 certRepinning: {
@@ -1092,6 +1195,8 @@ certRepinning: {
   certificateAlias: "ca"
 }
 sslPinningBypass: { enabled: false, dynamicFallback: false }
+iosSslPinningBypass: { enabled: false }
+iosJailbreakBypass: { enabled: false }
 flutterBurp: {
   enabled: false,
   burpHost: "127.0.0.1",
@@ -1136,7 +1241,9 @@ function printSummary(projectDir, name, kitRoot, initOptions) {
   console.log(`Project: ${projectDir}`);
   console.log(`Mode: ${initOptions.mode}`);
   if (initOptions.link === "file") {
-    console.log(`Linked @cinna/frida-kit: file:${toPosixPath(kitRoot)}`);
+    console.log(`Linked ${kitPackage.name}: file:${toPosixPath(kitRoot)}`);
+  } else if (initOptions.link === "registry") {
+    console.log(`Using ${kitPackage.name}@^${kitPackage.version} from GitHub Packages (needs a read:packages token in ~/.npmrc)`);
   }
 
   printList("Created", created);
@@ -1171,8 +1278,8 @@ Options:
   --force             Overwrite generated files instead of keeping existing files.
   --install           Run npm install after files are generated.
   --no-install        Do not run npm install. This is the default.
-  --link <mode>       Dependency link mode: file or none. Default: file.
-  --kit-path <path>   Override path used for the @cinna/frida-kit file link.
+  --link <mode>       Dependency link mode: file, registry (GitHub Packages) or none. Default: file.
+  --kit-path <path>   Override path used for the @nquangit/f-kit file link.
   -h, --help          Show this help.
 
 Examples:

@@ -87,18 +87,19 @@ async function buildLegacyJavaScript() {
 }
 
 function renderLegacyBootstrap(source, virtualName) {
-  return `import { Java, createSimpleApi } from ${JSON.stringify(simpleKitImport)};
+  return `import { Java, ObjC, createSimpleApi } from ${JSON.stringify(simpleKitImport)};
 
 const runtimeSymbol = Symbol.for("cinna.frida-kit.legacy-runtime");
 const previousRuntimeDescriptor = Object.getOwnPropertyDescriptor(globalThis, runtimeSymbol);
 const runtime = {
   Java,
+  ObjC,
   FridaKit: createSimpleApi()
 };
 const wrappedSource = [
-  "(function (Java, FridaKit) {",
+  "(function (Java, ObjC, FridaKit) {",
   ${JSON.stringify(source)},
-  "\\n}).call(globalThis, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].Java, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].FridaKit);"
+  "\\n}).call(globalThis, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].Java, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].ObjC, globalThis[Symbol.for(\\\"cinna.frida-kit.legacy-runtime\\\")].FridaKit);"
 ].join("\\n");
 
 try {

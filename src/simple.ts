@@ -18,6 +18,16 @@ import {
 } from "./android/index.js";
 import { runAgent, type AgentContext } from "./core/agent.js";
 import {
+  ObjC,
+  createIosJailbreakBypassModule,
+  createIosSslPinningBypassModule,
+  getIosAppInfo,
+  listObjCClasses,
+  listObjCMethods,
+  type IosJailbreakBypassConfig,
+  type IosSslPinningBypassConfig
+} from "./ios/index.js";
+import {
   configureLogger,
   createLogger,
   LogLevel,
@@ -54,6 +64,8 @@ export interface SimpleAgentOptions {
   certRepinning?: false | AndroidCertRepinningConfig;
   sslPinningBypass?: false | AndroidSslPinningBypassConfig;
   rootBypass?: false | AndroidRootBypassConfig;
+  iosSslPinningBypass?: false | IosSslPinningBypassConfig;
+  iosJailbreakBypass?: false | IosJailbreakBypassConfig;
   flutterBurp?: false | FlutterBurpModuleConfig;
   runtime?: Record<string, unknown>;
 }
@@ -68,6 +80,7 @@ export interface SimpleAgent {
 
 export interface SimpleApi {
   readonly Java: typeof Java;
+  readonly ObjC: typeof ObjC;
   start(options?: SimpleAgentOptions): SimpleAgent;
   createLogger(namespace: string): Logger;
   getState(): JsonValue | null;
@@ -82,6 +95,9 @@ export interface SimpleApi {
   readonly searchNativeFunctions: typeof searchNativeFunctions;
   readonly attachNativeAddress: typeof attachNativeAddress;
   readonly monitorJniRegistrations: typeof monitorJniRegistrations;
+  readonly getIosAppInfo: typeof getIosAppInfo;
+  readonly listObjCClasses: typeof listObjCClasses;
+  readonly listObjCMethods: typeof listObjCMethods;
 }
 
 export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent {
@@ -110,6 +126,8 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
         ...options.rootBypass,
         enabled: options.rootBypass.enabled ?? true
       };
+  const iosSslPinningBypass = resolveOptionalModule(options.iosSslPinningBypass, defaultIosSslPinningBypassConfig);
+  const iosJailbreakBypass = resolveOptionalModule(options.iosJailbreakBypass, defaultIosJailbreakBypassConfig);
   const flutterBurp = options.flutterBurp === false || options.flutterBurp === undefined
     ? { ...defaultFlutterBurpConfig, enabled: false }
     : {
@@ -128,7 +146,7 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
   });
 
   const context = runAgent({
-    name: options.name ?? "cinna-frida-kit-simple",
+    name: options.name ?? "f-kit-simple",
     logLevel: logging.level,
     mirrorLogsToHost: logging.enabled && logging.mirrorToHost,
     runtime: {
@@ -142,6 +160,8 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
     createAndroidRootBypassModule(rootBypass),
     createAndroidCertRepinningModule(certRepinning),
     createAndroidSslPinningBypassModule(sslPinningBypass),
+    createIosJailbreakBypassModule(iosJailbreakBypass),
+    createIosSslPinningBypassModule(iosSslPinningBypass),
     createFlutterBurpModule(flutterBurp)
   ]);
   if (certRepinning.enabled && sslPinningBypass.enabled) {
@@ -190,6 +210,25 @@ const defaultRootBypassConfig: AndroidRootBypassConfig = {
   nativeHooks: true
 };
 
+const defaultIosSslPinningBypassConfig: IosSslPinningBypassConfig = {
+  enabled: false,
+  delayMs: 0,
+  secTrustHooks: true,
+  boringSslHooks: true,
+  delegateHooks: true,
+  libraryHooks: true
+};
+
+const defaultIosJailbreakBypassConfig: IosJailbreakBypassConfig = {
+  enabled: false,
+  delayMs: 0,
+  nativeHooks: true,
+  hotNativeHooks: false,
+  forkHook: true,
+  dyldHooks: true,
+  objcHooks: true
+};
+
 const defaultFlutterBurpConfig: FlutterBurpModuleConfig = {
   enabled: false,
   burpHost: "127.0.0.1",
@@ -202,6 +241,10 @@ export function createSimpleApi(): SimpleApi {
 
   return {
     Java,
+    ObjC,
+    getIosAppInfo,
+    listObjCClasses,
+    listObjCMethods,
     listNativeModules,
     listAppNativeModules,
     printNativeModules,
@@ -263,6 +306,17 @@ function resolveLoggingOptions(
     color: overrides.color ?? true,
     metadataFormat: overrides.metadataFormat ?? "pretty"
   };
+}
+
+/** `false`/`undefined` keep the module disabled; an object enables it unless it says `enabled: false`. */
+function resolveOptionalModule<T extends { enabled?: boolean }>(
+  options: false | T | undefined,
+  defaults: T
+): T & { enabled: boolean } {
+  if (options === false || options === undefined) {
+    return { ...defaults, enabled: false };
+  }
+  return { ...defaults, ...options, enabled: options.enabled ?? true };
 }
 
 function resolveComponent<T extends { enabled?: boolean }>(

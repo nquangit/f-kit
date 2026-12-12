@@ -1,6 +1,6 @@
 # Project Initializer
 
-`frida-new-project` creates a simple JavaScript, structured TypeScript, or combined project. Combined mode is the complete structured workflow plus one plain-JavaScript scratch file, and is the default.
+`frida-new-project` creates an Android/iOS simple JavaScript, structured TypeScript, or combined project. Combined mode is the complete structured workflow plus one plain-JavaScript scratch file, and is the default.
 
 Tool credit: nquangit.
 
@@ -27,12 +27,12 @@ node .\bin\frida-new-project.mjs D:\Work\my-agent --name my-agent
 
 ## What It Creates
 
-Simple mode creates `agent/main.js`, editor declarations for the injected `Java` and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridge and typed simple API. Structured mode creates the multi-file `agent/config.ts` and `agent/index.ts` workflow. Combined mode creates all structured files and adds `agent/scratch.js`, imported into the same agent lifecycle. Generated config keeps the file-I/O monitor disabled and limits passive native-module reporting to app-owned paths by default.
+Simple mode creates `agent/main.js`, editor declarations for the injected `Java`, `ObjC`, and `FridaKit` identifiers, and a builder that wraps ordinary JavaScript with the Frida 17 bridges and typed simple API. Structured mode creates the multi-file `agent/config.ts` and `agent/index.ts` workflow. Combined mode creates all structured files and adds `agent/scratch.js`, imported into the same agent lifecycle. Generated config keeps the file-I/O monitor disabled and limits passive native-module reporting to app-owned paths by default.
 
 All modes create:
 
-- `package.json` with build scripts and a local `file:` link to `@cinna/frida-kit`
-- direct Frida TypeScript build dependencies; Java bridge access comes through `@cinna/frida-kit` to avoid duplicate bridge instances
+- `package.json` with build scripts and a local `file:` link to `@nquangit/f-kit` (or a registry version with `--link registry`)
+- direct Frida TypeScript build dependencies; Java and ObjC bridge access comes through `@nquangit/f-kit` to avoid duplicate bridge instances
 - `tsconfig.json`
 - `agent/globals.d.ts`, containing type-only editor/compiler declarations and no runtime behavior
 - `.gitignore`
@@ -42,11 +42,13 @@ All modes create:
 - copied library docs under `docs/`
 - `README.md`
 
-All generated agents expose `$fk` directly in Frida's REPL. Run `$fk.help()` after the agent is loaded to list available commands, descriptions, and small examples. The helpers are grouped under `$fk.native`, `$fk.jni`, and `$fk.fileIo`; hook/monitor commands remain inactive until called.
+All generated agents expose `$fk` directly in Frida's REPL. Run `$fk.help()` after the agent is loaded to list available commands. Use `$fk.objc.<Class>.<method>.trace()` and `$fk.ios` for ObjC hooks, app info, classes, methods, and instances; `.otrace` and `.classes` are the matching quick commands.
 
 Existing files are kept by default. Use `--force` to overwrite generated files.
 
 Generated simple, structured, and combined agents include disabled Android root bypass, certificate re-pinning, and broad Java SSL-pinning bypass configuration. Set `certRepinning.enabled` to `true` and point `certificatePath` at a readable target-device CA when you want re-pinning. Alternatively set `sslPinningBypass.enabled` to `true` to install trust-all and common library hooks. Do not enable both TLS strategies together. The heuristic `dynamicFallback` remains off unless explicitly enabled.
+
+They also include disabled `iosSslPinningBypass` and `iosJailbreakBypass` configuration. iOS modules idle when ObjC is unavailable, while Android modules idle without Java. Passive analysis includes both platforms by default through `includeAndroid: true` and `includeIos: true`.
 
 ## Usage
 
@@ -61,8 +63,8 @@ Options:
 - `--force`: overwrite generated files.
 - `--install`: run `npm install` after scaffolding.
 - `--no-install`: skip install. This is the default.
-- `--link <file|none>`: choose dependency link mode. Default is `file`.
-- `--kit-path <path>`: override the path used in the `@cinna/frida-kit` file link.
+- `--link <file|registry|none>`: choose dependency link mode. Default is `file`. `registry` depends on `@nquangit/f-kit@^<kit version>` from the private GitHub Packages registry and writes a project `.npmrc` with only the `@nquangit` scope mapping; the `read:packages` token stays in your user-level `~/.npmrc` (see [Publishing](PUBLISHING.md)).
+- `--kit-path <path>`: override the path used in the `@nquangit/f-kit` file link.
 - `-h`, `--help`: print CLI help.
 
 ## Examples
@@ -135,6 +137,12 @@ Load the generated agent:
 frida -U -f <package.name> -l dist/agent.js
 ```
 
+For iOS, use the app bundle ID as `<package.name>`:
+
+```powershell
+frida -U -f <bundle.id> -l dist/agent.js
+```
+
 In simple mode, build another plain JavaScript entrypoint with:
 
 ```powershell
@@ -146,7 +154,7 @@ npm run build:agent -- examples/android-method-hook.js
 By default the generated `package.json` includes:
 
 ```json
-"@cinna/frida-kit": "file:D:/Me/PEN/Mobile/frida_base"
+"@nquangit/f-kit": "file:D:/Me/PEN/Mobile/frida_base"
 ```
 
 This keeps the generated project tied to your local library source. After changing library code under `src/`, rebuild the library:
@@ -157,4 +165,3 @@ npm run build:lib
 ```
 
 Then rebuild the generated project.
-

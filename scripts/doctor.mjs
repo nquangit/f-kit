@@ -5,7 +5,7 @@ import process from "node:process";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const packageNames = ["frida", "frida-compile", "frida-java-bridge"];
+const packageNames = ["frida", "frida-compile", "frida-java-bridge", "frida-objc-bridge"];
 
 const [cli, devices, usbProcesses, packageVersions] = await Promise.all([
   run("frida", ["--version"]),

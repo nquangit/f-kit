@@ -2,6 +2,8 @@ import { Java, withJava } from "../android/java.js";
 import type { AgentContext, AgentModule } from "../core/agent.js";
 import { createLogger, type Logger } from "../core/logger.js";
 import { serializeError } from "../core/serialization.js";
+import { getIosAppInfo } from "../ios/inspection.js";
+import { ObjC } from "../ios/objc.js";
 import { listNativeModules } from "../native/inspection.js";
 import type {
   AnalysisSignal,
@@ -34,6 +36,7 @@ const defaultPassiveAnalysisConfig: Required<PassiveAnalysisConfig> = {
   delayMs: 500,
   includeProcess: true,
   includeAndroid: true,
+  includeIos: true,
   includeNativeModules: true,
   includeThreads: true,
   includeSignals: true,
@@ -64,9 +67,9 @@ const technologyRules: TechnologyRule[] = [
 
 const signalRules: SignalRule[] = [
   { category: "ssl-pinning", indicator: "certificate-pinning", pattern: /certificatepinner|pinning|pinner|pin\b|trustmanager|x509|certificate|hostnameverifier|sslcontext|trustkit|networksecurity/i },
-  { category: "root-detection", indicator: "root", pattern: /\broot\b|rootbeer|magisk|zygisk|supersu|superuser|busybox|\bsu\b|\/su$|xposed/i },
+  { category: "root-detection", indicator: "root", pattern: /\broot\b|rootbeer|magisk|zygisk|supersu|superuser|busybox|\bsu\b|\/su$|xposed|jailbr(?:ea|o)k|cydia|sileo|dopamine|palera1n/i },
   { category: "debugger", indicator: "debugger", pattern: /debugger|isdebuggerconnected|ptrace|tracerpid|anti[-_]?debug/i },
-  { category: "instrumentation", indicator: "instrumentation", pattern: /frida|gum-js-loop|gadget|substrate|xposed|lsposed|riru/i }
+  { category: "instrumentation", indicator: "instrumentation", pattern: /frida|gum-js-loop|gadget|substrate|substitute|libhooker|ellekit|tweakinject|xposed|lsposed|riru/i }
 ];
 
 const javaMethodSignalTerms = [
@@ -212,6 +215,18 @@ function runPassiveAnalysis(
     return;
   }
 
+  if (config.includeIos && ObjC.available) {
+    const iosApp = getIosAppInfo(logger);
+    if (iosApp !== null) {
+      context.setState("analysisIosApp", iosApp);
+      logger.info("ios app analysis", iosApp);
+    }
+  }
+
+  if (isStopped()) {
+    return;
+  }
+
   if (config.includeAndroid && Java.available) {
     logger.debug("passive analysis phase starting", { phase: "android-java" });
     withJava(() => {
@@ -243,7 +258,7 @@ function runPassiveAnalysis(
       });
     }, { logger });
   } else {
-    if (config.includeAndroid && !Java.available) {
+    if (config.includeAndroid && !Java.available && !ObjC.available) {
       logger.info("Java VM not available; Android analysis skipped");
     }
     context.setState("passiveAnalysis", {

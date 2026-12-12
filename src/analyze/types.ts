@@ -3,6 +3,8 @@ export interface PassiveAnalysisConfig {
   delayMs?: number;
   includeProcess?: boolean;
   includeAndroid?: boolean;
+  /** Read iOS bundle metadata through the Objective-C runtime when it is available. */
+  includeIos?: boolean;
   includeNativeModules?: boolean;
   includeThreads?: boolean;
   includeSignals?: boolean;
