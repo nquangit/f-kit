@@ -1,6 +1,7 @@
 import {
   Java,
   installJavaMethodHook,
+  withJava,
   type JavaMethodHookHandle
 } from "../android/java.js";
 import type { AgentContext, AgentModule } from "../core/agent.js";
@@ -158,15 +159,24 @@ function installFileIoMonitor(
   updateState("active");
   return () => {
     stopped = true;
-    for (const hook of javaHooks.reverse()) {
+    if (javaHooks.length > 0) {
+      // Restoring .implementation needs an attached JNIEnv, like every other module's teardown.
+      withJava(() => {
+        for (const hook of javaHooks.reverse()) {
+          try {
+            hook.detach();
+          } catch (error) {
+            context.logger.warn("failed to detach Java file hook", serializeError(error));
+          }
+        }
+      }, { logger: context.logger, now: true });
+    }
+    for (const hook of nativeHooks.reverse()) {
       try {
         hook.detach();
       } catch (error) {
-        context.logger.warn("failed to detach Java file hook", serializeError(error));
+        context.logger.warn("failed to detach native file hook", serializeError(error));
       }
-    }
-    for (const hook of nativeHooks.reverse()) {
-      hook.detach();
     }
     javaPaths.clear();
     nativePaths.clear();

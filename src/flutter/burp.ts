@@ -99,21 +99,17 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
       }
 
       const originalPort = bigToLittle16(sockaddr.add(2).readU16());
-      const originalIp = platformBits === 64
-        ? sockaddr.add(4).readU64().toNumber()
-        : sockaddr.add(4).readU32();
+      // sin_addr is 4 bytes on every arch; reading 8 would include sin_zero padding.
+      const originalIp = sockaddr.add(4).readU32();
 
       for (const interceptHost of options.interceptHosts) {
-        if (!interceptHost.hasResolvedIp(originalIp)) {
+        if (!interceptHost.hasResolvedIp(originalIp)
+          || (interceptHost.port !== undefined && interceptHost.port !== originalPort)) {
           continue;
         }
 
         sockaddr.add(2).writeU16(burpPort);
-        if (platformBits === 64) {
-          sockaddr.add(4).writeU64(burpIp);
-        } else {
-          sockaddr.add(4).writeU32(burpIp);
-        }
+        sockaddr.add(4).writeU32(burpIp);
 
         options.logger.info("connect redirected", {
           host: interceptHost.host,
@@ -152,8 +148,8 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
       }
 
       try {
-        const resolvedIp = readFirstIpv4FromAddrinfo(state.output, platformBits);
-        if (resolvedIp === null) {
+        const resolvedIps = readIpv4sFromAddrinfo(state.output, platformBits);
+        if (resolvedIps.length === 0) {
           options.logger.warn("getaddrinfo returned no IPv4 result", { host: state.host });
           return;
         }
@@ -163,12 +159,14 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
           return;
         }
 
-        if (interceptHost.addResolvedIp(resolvedIp)) {
-          options.logger.info("target host resolved", {
-            host: state.host,
-            ip: intToIp(bigToLittle32(resolvedIp)),
-            raw: resolvedIp
-          });
+        for (const resolvedIp of resolvedIps) {
+          if (interceptHost.addResolvedIp(resolvedIp)) {
+            options.logger.info("target host resolved", {
+              host: state.host,
+              ip: intToIp(bigToLittle32(resolvedIp)),
+              raw: resolvedIp
+            });
+          }
         }
       } catch (error) {
         options.logger.error("failed to parse getaddrinfo result", {
@@ -182,30 +180,23 @@ function captureFlutterBurp(options: CaptureOptions): InvocationListener[] {
   return listeners;
 }
 
-function readFirstIpv4FromAddrinfo(output: NativePointer, platformBits: number): number | null {
+function readIpv4sFromAddrinfo(output: NativePointer, platformBits: number): number[] {
+  const ips: number[] = [];
   let entry = output.readPointer();
-  if (entry.isNull()) {
-    return null;
-  }
-
   const aiNextOffset = platformBits === 64 ? 40 : 28;
   while (!entry.isNull()) {
     if (entry.add(4).readU32() === afInet) {
       const aiAddrOffset = platformBits === 64 ? 32 : 24;
       const aiAddr = entry.add(aiAddrOffset).readPointer();
-      if (aiAddr.isNull()) {
-        return null;
+      if (!aiAddr.isNull()) {
+        ips.push(aiAddr.add(4).readU32());
       }
-
-      return platformBits === 64
-        ? aiAddr.add(4).readU64().toNumber()
-        : aiAddr.add(4).readU32();
     }
 
     entry = entry.add(aiNextOffset).readPointer();
   }
 
-  return null;
+  return ips;
 }
 
 function bigToLittle16(value: number): number {

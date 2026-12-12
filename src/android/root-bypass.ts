@@ -177,11 +177,12 @@ function installJavaHooks(options: InstallJavaOptions): void {
   for (const signature of execSignatures) {
     installCallingHook("java.lang.Runtime", "exec", signature, options.hooks, options.logger, (target, thisArg, args) => {
       const command = commandToString(args[0]);
-      if (isRootCommand(command, options.binaries)) {
-        options.logger.info("replacing root-related Runtime.exec command", { command });
+      const replacement = rootCommandReplacement(command, options.binaries, options.replacementCommand);
+      if (replacement !== null) {
+        options.logger.info("replacing root-related Runtime.exec command", { command, replacement });
         args[0] = signature[0] === "[Ljava.lang.String;"
-          ? Java.array("java.lang.String", [options.replacementCommand])
-          : options.replacementCommand;
+          ? Java.array("java.lang.String", [replacement])
+          : replacement;
       }
       return target.call(thisArg, ...args);
     });
@@ -220,12 +221,13 @@ function installJavaHooks(options: InstallJavaOptions): void {
     const processBuilder = asJavaObject(thisArg);
     const command = invoke(processBuilder, "command");
     const commandString = commandToString(command);
-    if (isRootCommand(commandString, options.binaries)) {
-      options.logger.info("replacing root-related ProcessBuilder command", { command: commandString });
+    const replacement = rootCommandReplacement(commandString, options.binaries, options.replacementCommand);
+    if (replacement !== null) {
+      options.logger.info("replacing root-related ProcessBuilder command", { command: commandString, replacement });
       const commandDispatcher = processBuilder.command as JavaDispatcher;
       commandDispatcher.overload("[Ljava.lang.String;").call(
         thisArg,
-        Java.array("java.lang.String", [options.replacementCommand])
+        Java.array("java.lang.String", [replacement])
       );
     }
     return target.call(thisArg, ...args);
@@ -296,9 +298,10 @@ function installNativeHooks(
   const system = attachExport("libc.so", "system", {
     onEnter(args) {
       const command = args[0].readCString();
-      if (command !== null && isRootCommand(command, binaries)) {
-        logger.info("replacing native root-related command", { command });
-        const replacement = Memory.allocUtf8String(replacementCommand);
+      const replacementText = command === null ? null : rootCommandReplacement(command, binaries, replacementCommand);
+      if (replacementText !== null) {
+        logger.info("replacing native root-related command", { command, replacement: replacementText });
+        const replacement = Memory.allocUtf8String(replacementText);
         (this as InvocationContext & { replacement?: NativePointer }).replacement = replacement;
         args[0] = replacement;
       }
@@ -309,12 +312,24 @@ function installNativeHooks(
   }
 }
 
-function isRootCommand(command: string, binaries: Set<string>): boolean {
+// Must not exist: `exec("su")` has to throw like on a clean device, not start a process.
+const missingExecutable = "/system/bin/.cinna-missing";
+
+function rootCommandReplacement(command: string, binaries: Set<string>, replacementCommand: string): string | null {
   const normalized = command.trim();
-  const executable = baseName(normalized.split(/\s+/)[0] ?? "");
-  return binaries.has(executable)
-    || /(^|\s)(getprop|mount|id|sh|which)(\s|$)/.test(normalized)
-    || normalized.includes("build.prop");
+  const parts = normalized.split(/\s+/);
+  const executable = baseName(parts[0] ?? "");
+  if (binaries.has(executable)
+    || (executable === "which" && parts.slice(1).some(part => binaries.has(baseName(part))))) {
+    return missingExecutable;
+  }
+  // Only exact probe forms: `sh -c ...` or `getprop ro.product.model` from SDKs must keep working.
+  if (normalized === "sh" || normalized === "id" || normalized === "mount" || normalized === "getprop"
+    || /^getprop\s+ro\.(build\.(tags|type)|debuggable|secure)\b/.test(normalized)
+    || normalized.includes("build.prop")) {
+    return replacementCommand;
+  }
+  return null;
 }
 
 function commandToString(command: unknown): string {

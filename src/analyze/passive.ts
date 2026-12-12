@@ -512,8 +512,11 @@ function collectJavaSignals(
   }
 
   if (config.scanJavaMethods) {
+    // Method cap counts only method signals, so a busy class scan cannot starve it.
+    const classSignalCount = signals.length;
+    const methodLimitReached = () => signals.length - classSignalCount >= config.maxJavaMethodSignals;
     for (const term of javaMethodSignalTerms) {
-      if (signals.length >= config.maxJavaMethodSignals) {
+      if (methodLimitReached()) {
         break;
       }
 
@@ -521,7 +524,7 @@ function collectJavaSignals(
       for (const group of groups) {
         for (const klass of group.classes) {
           for (const method of klass.methods) {
-            if (signals.length >= config.maxJavaMethodSignals) {
+            if (methodLimitReached()) {
               break;
             }
             addJavaNameMatches(`${klass.name}!${method}`, "java-method", null);

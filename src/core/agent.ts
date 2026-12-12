@@ -44,6 +44,11 @@ export function runAgent(config: AgentConfig = {}, modules: AgentModule[] = []):
     logger,
     state,
     addTeardown(teardown) {
+      if (stopped) {
+        // Hooks started after stop() (e.g. from $fk) would otherwise never be removed.
+        teardown();
+        return;
+      }
       teardowns.push(teardown);
     },
     getState() {
@@ -75,6 +80,10 @@ export function runAgent(config: AgentConfig = {}, modules: AgentModule[] = []):
   registerRpcExports({
     unload() {
       return context.stop();
+    },
+    // Frida calls rpc.exports.dispose right before the script is unloaded (Ctrl-C, detach).
+    dispose() {
+      context.stop();
     }
   }, state);
 
