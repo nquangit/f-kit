@@ -1,10 +1,13 @@
 # Publishing
 
-`@nquangit/f-kit` is published to the GitHub Packages npm registry (`https://npm.pkg.github.com`) from the public repository `github.com/nquangit/f-kit`. The package is public (switched from private on 2026-12-12; this cannot be undone). GitHub Packages' npm registry requires a token for every install, even for public packages: any GitHub account works, using a classic personal access token with `read:packages`.
+`@nquangit/f-kit` is public on two npm registries, both fed from the public repository `github.com/nquangit/f-kit`:
+
+- **npmjs.com** (primary): `npm install --save-dev @nquangit/f-kit`, no login needed. Versions released by CI carry a provenance attestation.
+- **GitHub Packages** (`https://npm.pkg.github.com`, mirror): the same versions. Its npm registry requires a token for every install, even for public packages.
 
 ## Release A Version
 
-1. Bump `version` in `package.json` (each name/version pair can be published only once).
+1. Bump `version` in `package.json` (each name/version pair can be published only once per registry).
 2. Verify:
 
    ```powershell
@@ -19,48 +22,54 @@
 3. Commit, tag and push:
 
    ```powershell
-   git commit -am "release v0.2.1"
-   git tag v0.2.1
+   git commit -am "release v0.2.2"
+   git tag v0.2.2
    git push github main --tags
    ```
 
-`.github/workflows/publish.yml` runs on `v*` tags. It fails if the tag does not equal `v<package.json version>`, then runs `npm ci`, typecheck, the agent build and `npm publish` with the workflow's `GITHUB_TOKEN` (`packages: write`). No personal token is needed for releases.
+`.github/workflows/publish.yml` runs on `v*` tags. It fails if the tag does not equal `v<package.json version>`, then runs `npm ci`, typecheck and the agent build, and publishes:
+
+- to npmjs.com with **trusted publishing**: npm exchanges the job's OIDC identity (`permissions: id-token: write`) for a short-lived publish credential, so no npm token is stored anywhere, and it attaches provenance automatically. This needs npm 11.5.1+ (the workflow uses Node 24) and `repository.url` in `package.json` matching the GitHub repository exactly;
+- to GitHub Packages with the workflow's `GITHUB_TOKEN` (`packages: write`).
+
+Each step skips a version that already exists on its registry, so re-running a tag is safe.
+
+The trusted publisher is configured on npmjs.com under the package's **Settings → Trusted Publisher**: GitHub Actions, user `nquangit`, repository `f-kit`, workflow `publish.yml`, no environment. If the workflow file is renamed, update that entry (delete and re-add it; entries cannot be edited).
 
 ## Publish By Hand (fallback)
 
-Use a classic personal access token with `write:packages` (fine-grained tokens are not supported by the npm registry on GitHub Packages). Keep it out of the repository: put it in the user-level `~/.npmrc` or an environment variable.
+npmjs.com:
 
-```ini
-# ~/.npmrc
-//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+```powershell
+npm login
+npm publish --access public
 ```
+
+`npm login` opens a browser sign-in. With two-factor authentication on, npm asks for confirmation again at publish time.
+
+GitHub Packages needs a classic personal access token with `write:packages` (fine-grained tokens are not supported by its npm registry). Keep it out of the repository:
 
 ```powershell
 $env:NODE_AUTH_TOKEN = "<classic PAT with write:packages>"
-npm publish
+npm config set //npm.pkg.github.com/:_authToken '${NODE_AUTH_TOKEN}'
+npm publish --registry https://npm.pkg.github.com
 ```
 
-`publishConfig.registry` in `package.json` already points `npm publish` at GitHub Packages, and the committed `.npmrc` only maps the `@nquangit` scope.
+## Install From GitHub Packages
 
-## Install In Another Project
-
-1. Create a classic token with `read:packages` and add the `_authToken` line above to your user-level `~/.npmrc`.
-2. In the project, map the scope and install:
+1. Create a classic token with `read:packages` and add `//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}` to your user-level `~/.npmrc`.
+2. In the project:
 
    ```powershell
    Set-Content .npmrc "@nquangit:registry=https://npm.pkg.github.com"
    npm install --save-dev @nquangit/f-kit
    ```
 
-   Only the `@nquangit` scope goes to GitHub; `frida-java-bridge`, `frida-objc-bridge` and the other dependencies still come from npmjs.org.
-3. `frida-new-project <dir> --link registry` generates this `.npmrc` and a `^<version>` dependency for you.
-
-In GitHub Actions of another repository, `GITHUB_TOKEN` can install the package only after that repository is granted read access in the package settings; otherwise use a `read:packages` token secret.
+   Only the `@nquangit` scope goes to GitHub; other dependencies still come from npmjs.com.
 
 ## Visibility And Access
 
-- Package settings live at `https://github.com/users/nquangit/packages/npm/f-kit/settings`. The package is public; GitHub does not allow a public package to become private again.
-- The package is linked to the repository through the `repository` field and inherits its access permissions, not its visibility.
-- Deleted versions can be restored for 30 days; deleting needs `delete:packages`.
+- npm: `https://www.npmjs.com/package/@nquangit/f-kit`. Once trusted publishing works, the package settings can be switched to "Require two-factor authentication and disallow tokens", leaving CI as the only automated publisher.
+- GitHub Packages: `https://github.com/users/nquangit/packages/npm/f-kit/settings`. The package is public; a public GitHub package cannot be made private again. It inherits access permissions from the repository through the `repository` field.
 
-Sources: GitHub Docs, "Working with the npm registry" and "Configuring a package's access control and visibility"; npm Docs, `package.json` and `npm publish`.
+Sources: npm Docs, "Trusted publishing for npm packages" and "Generating provenance statements"; GitHub Docs, "Working with the npm registry" and "Configuring a package's access control and visibility".

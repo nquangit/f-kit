@@ -7,7 +7,7 @@
     "url": "git+https://github.com/nquangit/f-kit.git"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "access": "public"
   },
   "type": "module",
   "main": "./lib/index.js",

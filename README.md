@@ -2,7 +2,7 @@
 
 Reusable Frida 17+ TypeScript helpers for Android and iOS, with simple JavaScript, structured TypeScript, and combined project scaffolds.
 
-This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@nquangit/f-kit` (from source or from GitHub Packages), then import only the helpers you need.
+This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@nquangit/f-kit` (from source or from npm), then import only the helpers you need.
 
 ## Features
 
@@ -37,33 +37,26 @@ frida -U -f <package.name> -l dist/agent.js
 frida -U -f <bundle.id> -l dist/agent.js
 ```
 
-## Install From GitHub Packages
-
-The package is public on GitHub Packages. GitHub Packages' npm registry requires a token for every install, even for public packages: any GitHub account works, using a classic personal access token with `read:packages`. Put the token in your user-level `~/.npmrc` (never in a project):
-
-```ini
-//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-```
-
-Then, in the consuming project:
+## Install From npm
 
 ```powershell
-Set-Content .npmrc "@nquangit:registry=https://npm.pkg.github.com"
 npm install --save-dev @nquangit/f-kit
 ```
 
-Or generate a project that already points at the registry:
+No login is needed: the package is public on npmjs.com and published with provenance. Or generate a project that already depends on it:
 
 ```powershell
 node .\bin\frida-new-project.mjs D:\Work\new-agent --link registry
 ```
 
-Releases are published by `.github/workflows/publish.yml` when a `v*` tag matching `package.json` is pushed. See [Publishing](docs/PUBLISHING.md).
+GitHub Packages carries the same versions (`https://npm.pkg.github.com`). Its npm registry needs a token even for public packages, so use it only when you specifically want it: put a classic personal access token with `read:packages` in your user-level `~/.npmrc` as `//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}`, and map the scope in the project with `@nquangit:registry=https://npm.pkg.github.com`.
+
+Releases are published by `.github/workflows/publish.yml` to both registries when a `v*` tag matching `package.json` is pushed. See [Publishing](docs/PUBLISHING.md).
 
 ## Documentation
 
 - [Wiki](https://github.com/nquangit/f-kit/wiki) (source in [docs/wiki](docs/wiki/Home.md)): task-oriented guides (install, Android and iOS quick starts, REPL, modules, releasing, troubleshooting).
-- [Publishing](docs/PUBLISHING.md): release a new version to GitHub Packages and consume it.
+- [Publishing](docs/PUBLISHING.md): release a new version to npmjs.com and GitHub Packages, and consume it.
 - [Implementation Guide](docs/IMPLEMENTATION_GUIDE.md): build this project, store/use `lib/`, and import it in another Frida TypeScript project.
 - [API Reference](docs/API_REFERENCE.md): every public helper, type, and current agent module.
 - [Extending Guide](docs/EXTENDING.md): how to add future core, Android, iOS, Flutter, native, and agent functions cleanly.

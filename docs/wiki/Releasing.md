@@ -1,6 +1,6 @@
 # Releasing
 
-Releases go to the GitHub Packages npm registry (`https://npm.pkg.github.com`) through `.github/workflows/publish.yml`. Full details: [docs/PUBLISHING.md](../PUBLISHING.md).
+Releases go to npmjs.com and to the GitHub Packages npm registry through `.github/workflows/publish.yml`. Full details: [docs/PUBLISHING.md](../PUBLISHING.md).
 
 ## Flow
 
@@ -28,20 +28,25 @@ Releases go to the GitHub Packages npm registry (`https://npm.pkg.github.com`) t
 
 Triggered by any pushed `v*` tag:
 
-1. Checks out, sets up Node 22 with registry `https://npm.pkg.github.com` and scope `@nquangit`.
+1. Checks out and sets up Node 24 (npm 11, needed for trusted publishing).
 2. Fails unless the tag equals `v<package.json version>`.
 3. `npm ci`, `npm run typecheck`, `npm run build:agent`.
-4. `npm publish` (prepack builds `lib/`) with `NODE_AUTH_TOKEN` set to the workflow's `GITHUB_TOKEN` (`packages: write`). No personal token is needed.
+4. Publishes to npmjs.com with trusted publishing: the job's OIDC identity (`id-token: write`) replaces a token, and npm attaches a provenance attestation automatically.
+5. Publishes to GitHub Packages with the workflow's `GITHUB_TOKEN` (`packages: write`).
+
+Each publish step skips a version that is already on its registry, so re-running a tag is safe.
 
 ## Visibility
 
-- The package is public, like the repository. A public package cannot be made private again.
+- The package is public on both registries, like the repository. A public GitHub package cannot be made private again; an npm version can only be unpublished within 72 hours and under npm's unpublish policy.
 - It inherits access permissions (who can publish) from the linked repository via the `repository` field.
 - Package settings: `https://github.com/users/nquangit/packages/npm/f-kit/settings`.
 
 ## Publish by hand (fallback)
 
-Use a classic PAT with `write:packages` in the user-level `~/.npmrc` (`//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}`):
+npmjs.com: `npm login`, then `npm publish --access public`.
+
+GitHub Packages: use a classic PAT with `write:packages` in the user-level `~/.npmrc` (`//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}`):
 
 ```powershell
 $env:NODE_AUTH_TOKEN = "<classic PAT with write:packages>"

@@ -14,7 +14,6 @@ import { fileURLToPath } from "node:url";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const kitPackage = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
-const kitScope = kitPackage.name.split("/")[0];
 
 const options = parseArgs(process.argv.slice(2));
 if (options.help) {
@@ -34,10 +33,6 @@ await mkdir(targetDir, { recursive: true });
 await writeProjectPackageJson(targetDir, projectName, kitPath, options);
 await writeTextFile(path.join(targetDir, "tsconfig.json"), renderTsconfig(options.mode), options.force);
 await writeGitignore(path.join(targetDir, ".gitignore"), options.force);
-if (options.link === "registry") {
-  // Scope mapping only; the read:packages token belongs in the user-level ~/.npmrc, never in the project.
-  await writeTextFile(path.join(targetDir, ".npmrc"), `${kitScope}:registry=https://npm.pkg.github.com\n`, options.force);
-}
 await writeTextFile(path.join(targetDir, "README.md"), renderReadme(projectName, options.mode), options.force);
 
 if (options.mode === "simple") {
@@ -1243,7 +1238,7 @@ function printSummary(projectDir, name, kitRoot, initOptions) {
   if (initOptions.link === "file") {
     console.log(`Linked ${kitPackage.name}: file:${toPosixPath(kitRoot)}`);
   } else if (initOptions.link === "registry") {
-    console.log(`Using ${kitPackage.name}@^${kitPackage.version} from GitHub Packages (needs a read:packages token in ~/.npmrc)`);
+    console.log(`Using ${kitPackage.name}@^${kitPackage.version} from the npm registry`);
   }
 
   printList("Created", created);
@@ -1278,7 +1273,7 @@ Options:
   --force             Overwrite generated files instead of keeping existing files.
   --install           Run npm install after files are generated.
   --no-install        Do not run npm install. This is the default.
-  --link <mode>       Dependency link mode: file, registry (GitHub Packages) or none. Default: file.
+  --link <mode>       Dependency link mode: file, registry (npmjs.com) or none. Default: file.
   --kit-path <path>   Override path used for the @nquangit/f-kit file link.
   -h, --help          Show this help.
 

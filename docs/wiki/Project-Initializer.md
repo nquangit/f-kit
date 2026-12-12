@@ -43,10 +43,10 @@ frida-new-project D:\Work\my-agent --install
 | `--link` | `@nquangit/f-kit` dependency | Extra files |
 |----------|------------------------------|-------------|
 | `file` | `file:<kit path>` (from `--kit-path` or this repo) | none |
-| `registry` | `^<kit version>` from GitHub Packages | project `.npmrc` with only `@nquangit:registry=https://npm.pkg.github.com` |
+| `registry` | `^<kit version>` from npmjs.com | none |
 | `none` | not added; add it yourself | none |
 
-With `registry`, the `read:packages` token belongs in your user-level `~/.npmrc` (see [Installation](Installation.md#from-github-packages)). With `file`, rebuild the kit (`npm run build:lib`) after changing its `src/`, then rebuild the project.
+With `registry`, no login is needed (see [Installation](Installation.md#from-npm)). With `file`, rebuild the kit (`npm run build:lib`) after changing its `src/`, then rebuild the project.
 
 ## What is generated
 

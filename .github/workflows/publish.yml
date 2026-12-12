@@ -1,6 +1,7 @@
 name: Publish package
 
-# Push a tag that matches package.json, e.g. `git tag v0.2.0 && git push github v0.2.0`.
+# Push a tag that matches package.json, e.g. `git tag v0.2.1 && git push github v0.2.1`.
+# npmjs.com: trusted publishing (OIDC, no token, automatic provenance). GitHub Packages: GITHUB_TOKEN.
 on:
   push:
     tags: ["v*"]
@@ -8,18 +9,19 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      # Node 24 ships npm 11, which trusted publishing needs (>= 11.5.1). No registry-url: that would
+      # write a placeholder NODE_AUTH_TOKEN, and npmjs.com is the default registry anyway.
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-          registry-url: https://npm.pkg.github.com
-          scope: "@nquangit"
       - name: Check tag matches package version
         run: |
           version="$(node -p "require('./package.json').version")"
@@ -30,7 +32,23 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:agent
-      # prepack runs build:lib, so the published tarball always contains a fresh lib/.
-      - run: npm publish
+      # prepack runs build:lib, so each published tarball contains a fresh lib/.
+      - name: Publish to npmjs.com
+        run: |
+          spec="$(node -p "const p = require('./package.json'); p.name + '@' + p.version")"
+          if npm view "$spec" version --registry https://registry.npmjs.org > /dev/null 2>&1; then
+            echo "$spec is already on npmjs.com; skipping"
+          else
+            npm publish --access public --registry https://registry.npmjs.org
+          fi
+      - name: Publish to GitHub Packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm config set //npm.pkg.github.com/:_authToken '${NODE_AUTH_TOKEN}' --location project
+          spec="$(node -p "const p = require('./package.json'); p.name + '@' + p.version")"
+          if npm view "$spec" version --registry https://npm.pkg.github.com > /dev/null 2>&1; then
+            echo "$spec is already on GitHub Packages; skipping"
+          else
+            npm publish --registry https://npm.pkg.github.com
+          fi

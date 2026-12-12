@@ -25,33 +25,19 @@ Use the built library from another project with a local link:
 
 After changing `src/`, run `npm run build:lib` again, then rebuild the consuming project. `frida-new-project` writes this link for you (see [Project Initializer](Project-Initializer.md)).
 
-## From GitHub Packages
+## From npm
 
-The package is public on `https://npm.pkg.github.com`. GitHub Packages' npm registry requires a token for every install, even for public packages: any GitHub account works, using a classic personal access token with `read:packages`.
+```powershell
+npm install --save-dev @nquangit/f-kit
+```
 
-1. Create a **classic** personal access token with `read:packages` (fine-grained tokens are not supported by the GitHub npm registry).
-2. Put the auth line in your **user-level** `~/.npmrc`, never in a project:
+The package is public on npmjs.com, so no login or `.npmrc` is needed. `frida-new-project <dir> --link registry` writes a `^<version>` dependency for you.
 
-   ```ini
-   //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-   ```
+### GitHub Packages mirror
 
-   ```powershell
-   $env:NODE_AUTH_TOKEN = "<classic PAT with read:packages>"
-   ```
+GitHub Packages carries the same versions (`https://npm.pkg.github.com`). Its npm registry needs a token even for public packages, so use it only when you specifically want it: put a classic personal access token with `read:packages` in your user-level `~/.npmrc` as `//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}`, and map the scope in the project with `@nquangit:registry=https://npm.pkg.github.com`.
 
-3. In the consuming project, map only the `@nquangit` scope and install:
-
-   ```powershell
-   Set-Content .npmrc "@nquangit:registry=https://npm.pkg.github.com"
-   npm install --save-dev @nquangit/f-kit
-   ```
-
-   `frida-java-bridge`, `frida-objc-bridge` and other dependencies still come from npmjs.org.
-
-`frida-new-project <dir> --link registry` generates the project `.npmrc` and a `^<version>` dependency.
-
-In another repository's GitHub Actions, `GITHUB_TOKEN` can install the package only after that repository is granted read access in the package settings; otherwise use a `read:packages` token secret.
+In another repository's GitHub Actions, `GITHUB_TOKEN` can install from GitHub Packages only after that repository is granted read access in the package settings. Installing from npmjs.com needs nothing.
 
 ## Imports
 
