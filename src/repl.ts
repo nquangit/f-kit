@@ -1,11 +1,12 @@
 import { createFileIoMonitorModule, type FileIoMonitorConfig } from "./analyze/file-io.js";
-import { Java, withJava, type JavaMethodHookHandle } from "./android/java.js";
+import { Java, withJava, type JavaClassWrapper, type JavaMethodHookHandle } from "./android/java.js";
 import { monitorJniRegistrations, type JniRegistrationMonitor, type JniRegistrationMonitorOptions } from "./android/jni.js";
 import type { AgentContext } from "./core/agent.js";
 import { colorize, styleText } from "./core/colors.js";
 import { createLogger, getLoggerOptions } from "./core/logger.js";
 import { serializeValue, type JsonValue } from "./core/serialization.js";
 import { attachNativeAddress } from "./native/hooks.js";
+import { safeHexdump, safeReadUtf8 } from "./native/memory.js";
 import {
   findJniFunctions,
   listNativeFunctions,
@@ -18,7 +19,13 @@ import {
   type NativeModuleListOptions,
   type NativeModuleScope
 } from "./native/inspection.js";
-import { createJavaBrowser, createNativeBrowser, type BrowseHooks, type BrowseNode } from "./repl-browse.js";
+import {
+  createJavaBrowser,
+  createNativeBrowser,
+  traceNativeExport,
+  type BrowseHooks,
+  type BrowseNode
+} from "./repl-browse.js";
 
 declare const console: {
   log(...values: unknown[]): void;
@@ -35,6 +42,13 @@ export interface ReplHelpEntry {
   command: string;
   description: string;
   example: string;
+}
+
+export interface JavaFieldDetails {
+  declaringClass: string;
+  name: string;
+  type: string;
+  value: unknown;
 }
 
 export interface FridaKitReplApi {
@@ -57,6 +71,14 @@ export interface FridaKitReplApi {
     search(name: string | RegExp, options?: NativeFunctionSearchOptions): NativeFunctionDetails[];
     hook(address: string | NativePointer, callbacks: InvocationListenerCallbacks): InvocationListener | null;
     detachAll(): number;
+  };
+  java: {
+    instances(className: string, max?: number): JavaClassWrapper[];
+    fields(obj: JavaClassWrapper): JavaFieldDetails[];
+  };
+  mem: {
+    dump(address: string | NativePointer, length?: number): string;
+    str(address: string | NativePointer, max?: number): string | null;
   };
   jni: {
     exports(moduleName: string): NativeFunctionDetails[];
@@ -84,13 +106,13 @@ const helpEntries: ReplHelpEntry[] = [
   },
   {
     command: "$fridaKit.mods.<module>.<export>",
-    description: "Tab-complete loaded modules and their exported functions (dots and dashes become _). Each export has .address, .hook(callbacks), .trace([argCount]).",
-    example: "$fridaKit.mods.libc_so.open.trace(2)"
+    description: "Tab-complete native exports. trace() accepts an arg count or { argCount, backtrace, maxPerSecond, threadId, hex }.",
+    example: "$fridaKit.mods.libc_so.open.trace({ argCount: 2, backtrace: true })"
   },
   {
     command: "$fridaKit.classes.<package>.<Class>.<method>",
-    description: "Tab-complete loaded Java classes and their methods. Each method has .overloads, .hook(fn, [types]), .trace(); $use returns Java.use(Class).",
-    example: "$fridaKit.classes.java.io.File.exists.trace()"
+    description: "Tab-complete Java methods. trace() formats common values and accepts { backtrace, maxPerSecond }; $use returns Java.use(Class).",
+    example: "$fridaKit.classes.java.io.File.exists.trace({ backtrace: true })"
   },
   {
     command: "$fridaKit.unhookAll()",
@@ -121,6 +143,26 @@ const helpEntries: ReplHelpEntry[] = [
     command: "$fridaKit.native.detachAll()",
     description: "Detach every native hook installed through this REPL namespace.",
     example: "$fridaKit.native.detachAll()"
+  },
+  {
+    command: "$fridaKit.java.instances(className, [max])",
+    description: "Return up to max live Java wrappers from Java.choose (default 20).",
+    example: "$fridaKit.java.instances(\"java.lang.String\", 10)"
+  },
+  {
+    command: "$fridaKit.java.fields(obj)",
+    description: "Read declared fields and values from an object and its superclasses through java.lang.Object.",
+    example: "$fridaKit.java.fields($fridaKit.java.instances(\"com.example.Target\", 1)[0])"
+  },
+  {
+    command: "$fridaKit.mem.dump(address, [length])",
+    description: "Safely return a hexdump from a string or NativePointer address (default 128 bytes).",
+    example: "$fridaKit.mem.dump(\"0x1234\", 32)"
+  },
+  {
+    command: "$fridaKit.mem.str(address, [max])",
+    description: "Safely read a UTF-8 string from a string or NativePointer address.",
+    example: "$fridaKit.mem.str(\"0x1234\", 64)"
   },
   {
     command: "$fridaKit.jni.exports(module)",
@@ -276,6 +318,63 @@ export function installReplApi(
       },
       detachAll: detachNativeHooks
     },
+    java: {
+      instances(className, max = 20) {
+        const limit = nonNegativeInteger(max, "max");
+        const found: JavaClassWrapper[] = [];
+        if (limit === 0) {
+          return found;
+        }
+        withJava(() => {
+          Java.choose(className, {
+            onMatch(instance) {
+              found.push(instance as unknown as JavaClassWrapper);
+              return found.length >= limit ? "stop" : undefined;
+            },
+            onComplete() {
+              // Results are collected synchronously by Java.choose.
+            }
+          });
+        }, { logger, now: true });
+        return found;
+      },
+      fields(obj) {
+        const fields: JavaFieldDetails[] = [];
+        withJava(() => {
+          let klass: JavaReflectClass | null = (obj as JavaObjectWithClass).getClass();
+          while (klass !== null) {
+            const declaringClass = String(klass.getName());
+            for (const field of klass.getDeclaredFields()) {
+              const name = String(field.getName());
+              const type = String(field.getType().getName());
+              let value: unknown;
+              try {
+                field.setAccessible(true);
+                value = field.get(obj);
+              } catch (error) {
+                value = `<unavailable: ${safeErrorMessage(error)}>`;
+              }
+              fields.push({ declaringClass, name, type, value });
+            }
+            if (declaringClass === "java.lang.Object") {
+              break;
+            }
+            klass = klass.getSuperclass();
+          }
+        }, { logger, now: true });
+        return fields;
+      }
+    },
+    mem: {
+      dump(address, length = 128) {
+        const pointer = typeof address === "string" ? ptr(address) : address;
+        return safeHexdump(pointer, positiveInteger(length, "length"), { ansi: false }, logger) ?? "<unreadable>";
+      },
+      str(address, max) {
+        const pointer = typeof address === "string" ? ptr(address) : address;
+        return safeReadUtf8(pointer, max === undefined ? undefined : positiveInteger(max, "max"), logger);
+      }
+    },
     jni: {
       exports(moduleName) {
         return findJniFunctions(moduleName);
@@ -361,7 +460,7 @@ function registerQuickCommands(api: FridaKitReplApi, hooks: BrowseHooks): void {
   register("fk", 0, (topic?: string) => {
     api.help(topic);
     console.log("\nQuick commands: .mods [filter] | .exports <module> [filter] | .trace <module> <export> [argCount]"
-      + " | .classes <filter> | .jtrace <class> <method> | .unhook");
+      + " | .dump <address> [length] | .classes <filter> | .jtrace <class> <method> | .unhook");
     return undefined;
   });
   register("mods", 0, (filter?: string) =>
@@ -371,21 +470,12 @@ function registerQuickCommands(api: FridaKitReplApi, hooks: BrowseHooks): void {
   register("trace", 2, (moduleName: string, exportName: string, argCount?: string) => {
     const address = Process.getModuleByName(moduleName).getExportByName(exportName);
     const label = `${moduleName}!${exportName}`;
-    const count = argCount === undefined ? 4 : Number.parseInt(argCount, 10);
-    const listener = hooks.hookNative(address, {
-      onEnter(args) {
-        const values: string[] = [];
-        for (let index = 0; index < count; index += 1) {
-          values.push(args[index].toString());
-        }
-        hooks.logger.info(`-> ${label}`, { args: values, thread: this.threadId });
-      },
-      onLeave(retval) {
-        hooks.logger.info(`<- ${label}`, { retval: retval.toString(), thread: this.threadId });
-      }
-    });
+    const options = argCount === undefined ? {} : { argCount: quickInteger(argCount, "argCount", true) };
+    const listener = traceNativeExport(moduleName, exportName, address, hooks, options);
     return listener === null ? "hook failed" : `tracing ${label}`;
   });
+  register("dump", 1, (address: string, length?: string) =>
+    api.mem.dump(address, length === undefined ? 128 : quickInteger(length, "length", false)));
   register("classes", 1, (filter: string) => {
     const found: string[] = [];
     withJava(() => {
@@ -502,8 +592,60 @@ function helpGroup(command: string): string {
   if (command.includes(".fileIo.")) {
     return "File I/O";
   }
+  if (command.includes(".java.")) {
+    return "Java";
+  }
+  if (command.includes(".mem.")) {
+    return "Memory";
+  }
   if (command.includes(".mods.") || command.includes(".classes.") || command.includes(".unhookAll")) {
     return "Browse (tab completion)";
   }
   return "General";
+}
+
+interface JavaObjectWithClass extends JavaClassWrapper {
+  getClass(): JavaReflectClass;
+}
+
+interface JavaReflectClass {
+  getName(): unknown;
+  getDeclaredFields(): JavaReflectField[];
+  getSuperclass(): JavaReflectClass | null;
+}
+
+interface JavaReflectField {
+  getName(): unknown;
+  getType(): { getName(): unknown };
+  setAccessible(accessible: boolean): void;
+  get(obj: unknown): unknown;
+}
+
+function quickInteger(value: string, name: string, allowZero: boolean): number {
+  if (!/^\d+$/.test(value)) {
+    throw new RangeError(`${name} must be ${allowZero ? "a non-negative" : "a positive"} integer`);
+  }
+  return allowZero ? nonNegativeInteger(Number(value), name) : positiveInteger(Number(value), name);
+}
+
+function positiveInteger(value: number, name: string): number {
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive integer`);
+  }
+  return value;
+}
+
+function nonNegativeInteger(value: number, name: string): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${name} must be a non-negative integer`);
+  }
+  return value;
+}
+
+function safeErrorMessage(error: unknown): string {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return "unknown error";
+  }
 }
