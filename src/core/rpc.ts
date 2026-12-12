@@ -1,4 +1,5 @@
 import { configureLogger, getLoggerOptions, type LogLevelName } from "./logger.js";
+import { initializeAgentParameters } from "./parameters.js";
 import { serializeValue, type JsonValue } from "./serialization.js";
 
 export type RpcHandler = (...args: unknown[]) => unknown;
@@ -23,6 +24,9 @@ export function registerRpcExports(
   state: RpcState = createRpcState("cinna-frida-kit")
 ): RpcExportMap {
   const defaults: RpcExportMap = {
+    init(stage: unknown, parameters: unknown) {
+      initializeAgentParameters(stage, parameters);
+    },
     ping() {
       return {
         ok: true,
