@@ -31,7 +31,7 @@ There is no test runner. Verification = `typecheck` + `build:lib` + `build:agent
 
 **Two consumer-facing facades built on the library:**
 - `src/simple.ts`: `createSimpleApi()`, the `FridaKit.start({...})` facade for plain-JS projects. `scripts/build-agent.mjs` builds a `.js` entry by wrapping its source in a bootstrap. The bootstrap injects `Java` and `FridaKit`, then runs the source with `Script.evaluate`.
-- `src/repl.ts`: `installReplApi(context)`, which installs the `$fk` global for the Frida REPL (`$fk.help()`, `$fk.native.*`, …). It does not overwrite an existing global, and its helpers install no hooks unless called.
+- `src/repl.ts`: `installReplApi(context)`, which installs the `$fk` global for the Frida REPL (`$fk.help()`, `$fk.native.*`, …). It does not overwrite an existing global, and its helpers install no hooks unless called. `src/repl-browse.ts` builds `$fk.mods` and `$fk.classes`. These are lazy Proxy trees whose `ownKeys` feed frida-tools' tab completer, which calls `Object.getOwnPropertyNames` on the expression before the dot, and whose `toJSON` keeps printing them cheap. It also points the REPL's global `Java` at the kit's bridge instance.
 
 **Agent (`agent/`).** `agent/index.ts` wires a few inline modules and `agent/modules/bypass-ssl.ts`. That module combines Flutter/Burp with a target-specific security-detector hook. Target values (hosts, ports, class names) belong in `agent/config.ts`, not in `src/`.
 

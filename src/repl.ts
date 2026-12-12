@@ -1,4 +1,5 @@
 import { createFileIoMonitorModule, type FileIoMonitorConfig } from "./analyze/file-io.js";
+import { Java, withJava, type JavaMethodHookHandle } from "./android/java.js";
 import { monitorJniRegistrations, type JniRegistrationMonitor, type JniRegistrationMonitorOptions } from "./android/jni.js";
 import type { AgentContext } from "./core/agent.js";
 import { colorize, styleText } from "./core/colors.js";
@@ -17,6 +18,7 @@ import {
   type NativeModuleListOptions,
   type NativeModuleScope
 } from "./native/inspection.js";
+import { createJavaBrowser, createNativeBrowser, type BrowseHooks, type BrowseNode } from "./repl-browse.js";
 
 declare const console: {
   log(...values: unknown[]): void;
@@ -39,6 +41,12 @@ export interface FridaKitReplApi {
   readonly globalName: string;
   help(topic?: string): void;
   state(key?: string): JsonValue;
+  /** Tab-completable tree: `$fk.mods.libc_so.open.trace()`. */
+  readonly mods: BrowseNode;
+  /** Tab-completable tree: `$fk.classes.java.io.File.exists.trace()`. */
+  readonly classes: BrowseNode;
+  /** Detach every native and Java hook installed from the REPL. */
+  unhookAll(): number;
   native: {
     modules(scope?: NativeModuleScope, options?: Omit<NativeModuleListOptions, "scope">): NativeModuleDetails[];
     functions(
@@ -73,6 +81,21 @@ const helpEntries: ReplHelpEntry[] = [
     command: "$fridaKit.state([key])",
     description: "Read all agent state or one state value without changing the target.",
     example: "$fridaKit.state(\"analysisNativeModules\")"
+  },
+  {
+    command: "$fridaKit.mods.<module>.<export>",
+    description: "Tab-complete loaded modules and their exported functions (dots and dashes become _). Each export has .address, .hook(callbacks), .trace([argCount]).",
+    example: "$fridaKit.mods.libc_so.open.trace(2)"
+  },
+  {
+    command: "$fridaKit.classes.<package>.<Class>.<method>",
+    description: "Tab-complete loaded Java classes and their methods. Each method has .overloads, .hook(fn, [types]), .trace(); $use returns Java.use(Class).",
+    example: "$fridaKit.classes.java.io.File.exists.trace()"
+  },
+  {
+    command: "$fridaKit.unhookAll()",
+    description: "Detach every native and Java hook installed from the REPL (mods, classes, native.hook).",
+    example: "$fridaKit.unhookAll()"
   },
   {
     command: "$fridaKit.native.modules([scope], [options])",
@@ -143,6 +166,7 @@ export function installReplApi(
 ): FridaKitReplApi {
   const logger = createLogger(`${context.config.name}:repl`);
   const nativeHooks = new Set<InvocationListener>();
+  const javaHooks: JavaMethodHookHandle[] = [];
   let jniMonitor: JniRegistrationMonitor | null = null;
   let fileIoTeardown: (() => void) | null = null;
   let fileIoActive = false;
@@ -159,6 +183,35 @@ export function installReplApi(
       }
     }
     return hooks.length;
+  };
+
+  const detachJavaHooks = (): number => {
+    const hooks = javaHooks.splice(0);
+    if (hooks.length > 0) {
+      withJava(() => {
+        for (const hook of hooks.reverse()) {
+          try {
+            hook.detach();
+          } catch {
+            // Already restored manually from the REPL.
+          }
+        }
+      }, { logger, now: true });
+    }
+    return hooks.length;
+  };
+
+  const hookNative = (address: NativePointer, callbacks: InvocationListenerCallbacks): InvocationListener | null => {
+    const listener = attachNativeAddress(address, callbacks, { logger, label: "REPL" });
+    if (listener !== null) {
+      nativeHooks.add(listener);
+    }
+    return listener;
+  };
+  const browseHooks: BrowseHooks = {
+    hookNative,
+    trackJava: handle => javaHooks.push(handle),
+    logger
   };
 
   const stopJni = (): boolean => {
@@ -203,6 +256,11 @@ export function installReplApi(
         ? context.getState()
         : serializeValue(context.state.values[key] ?? null);
     },
+    mods: createNativeBrowser(browseHooks),
+    classes: createJavaBrowser(browseHooks),
+    unhookAll() {
+      return detachNativeHooks() + detachJavaHooks();
+    },
     native: {
       modules(scope = "app", moduleOptions = {}) {
         return listNativeModules({ ...moduleOptions, scope });
@@ -214,15 +272,7 @@ export function installReplApi(
         return searchNativeFunctions(name, searchOptions);
       },
       hook(address, callbacks) {
-        const pointer = typeof address === "string" ? ptr(address) : address;
-        const listener = attachNativeAddress(pointer, callbacks, {
-          logger,
-          label: "REPL"
-        });
-        if (listener !== null) {
-          nativeHooks.add(listener);
-        }
-        return listener;
+        return hookNative(typeof address === "string" ? ptr(address) : address, callbacks);
       },
       detachAll: detachNativeHooks
     },
@@ -273,10 +323,14 @@ export function installReplApi(
     writable: false
   });
 
+  shareJavaBridgeWithRepl();
+  registerQuickCommands(api, browseHooks);
+
   context.addTeardown(() => {
     stopFileIo();
     stopJni();
     detachNativeHooks();
+    detachJavaHooks();
   });
 
   logger.info("Frida REPL helpers ready", {
@@ -284,6 +338,93 @@ export function installReplApi(
     help: `${globalName}.help()`
   });
   return api;
+}
+
+interface FridaReplQuickCommands {
+  registerQuickCommand(name: string, spec: { minArity: number; onInvoke: (...args: string[]) => unknown }): void;
+}
+
+/**
+ * Shell-style commands for frida-tools' REPL: `.trace libc.so open` (no quotes or parentheses).
+ * The REPL splits the line with shlex and calls the registered handler; outside the REPL `REPL` is absent.
+ */
+function registerQuickCommands(api: FridaKitReplApi, hooks: BrowseHooks): void {
+  const repl = (globalThis as { REPL?: Partial<FridaReplQuickCommands> }).REPL;
+  if (typeof repl?.registerQuickCommand !== "function") {
+    return;
+  }
+  const register = (name: string, minArity: number, onInvoke: (...args: string[]) => unknown) =>
+    repl.registerQuickCommand!(name, { minArity, onInvoke });
+  const matches = (value: string, filter?: string) =>
+    filter === undefined || value.toLowerCase().includes(filter.toLowerCase());
+
+  register("fk", 0, (topic?: string) => {
+    api.help(topic);
+    console.log("\nQuick commands: .mods [filter] | .exports <module> [filter] | .trace <module> <export> [argCount]"
+      + " | .classes <filter> | .jtrace <class> <method> | .unhook");
+    return undefined;
+  });
+  register("mods", 0, (filter?: string) =>
+    Process.enumerateModules().filter(module => matches(module.name, filter)).map(module => module.name));
+  register("exports", 1, (moduleName: string, filter?: string) =>
+    api.native.functions(moduleName).filter(item => matches(item.name, filter)).map(item => `${item.name} ${item.address}`));
+  register("trace", 2, (moduleName: string, exportName: string, argCount?: string) => {
+    const address = Process.getModuleByName(moduleName).getExportByName(exportName);
+    const label = `${moduleName}!${exportName}`;
+    const count = argCount === undefined ? 4 : Number.parseInt(argCount, 10);
+    const listener = hooks.hookNative(address, {
+      onEnter(args) {
+        const values: string[] = [];
+        for (let index = 0; index < count; index += 1) {
+          values.push(args[index].toString());
+        }
+        hooks.logger.info(`-> ${label}`, { args: values, thread: this.threadId });
+      },
+      onLeave(retval) {
+        hooks.logger.info(`<- ${label}`, { retval: retval.toString(), thread: this.threadId });
+      }
+    });
+    return listener === null ? "hook failed" : `tracing ${label}`;
+  });
+  register("classes", 1, (filter: string) => {
+    const found: string[] = [];
+    withJava(() => {
+      for (const className of Java.enumerateLoadedClassesSync()) {
+        if (matches(className, filter)) {
+          found.push(className);
+        }
+      }
+    }, { logger: hooks.logger, now: true });
+    return found.sort().slice(0, 500);
+  });
+  register("jtrace", 2, (className: string, method: string) => {
+    let traced = 0;
+    withJava(() => {
+      // Reuse the browse tree so `.jtrace` and `$fk.classes...trace()` share one code path.
+      let node: unknown = api.classes;
+      for (const segment of className.split(".")) {
+        node = (node as Record<string, unknown> | undefined)?.[segment];
+      }
+      const methodNode = (node as Record<string, { trace?: () => number }> | undefined)?.[method];
+      if (typeof methodNode?.trace !== "function") {
+        throw new Error(`${className}.${method} not found among loaded classes`);
+      }
+      traced = methodNode.trace();
+    }, { logger: hooks.logger, now: true });
+    return `${traced} overload(s) of ${className}.${method} traced`;
+  });
+  register("unhook", 0, () => `${api.unhookAll()} hook(s) removed`);
+}
+
+/**
+ * Frida's REPL defines a lazy `Java` getter that loads a second copy of the bridge. Pointing it at the
+ * kit's instance keeps one bridge, so `Java.use()` typed in the REPL and kit hooks see each other.
+ */
+function shareJavaBridgeWithRepl(): void {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Java");
+  if (descriptor === undefined || (descriptor.get !== undefined && descriptor.configurable === true)) {
+    Object.defineProperty(globalThis, "Java", { value: Java, configurable: true, enumerable: true, writable: true });
+  }
 }
 
 function selectGlobalName(preferred: string | undefined): string {
@@ -360,6 +501,9 @@ function helpGroup(command: string): string {
   }
   if (command.includes(".fileIo.")) {
     return "File I/O";
+  }
+  if (command.includes(".mods.") || command.includes(".classes.") || command.includes(".unhookAll")) {
+    return "Browse (tab completion)";
   }
   return "General";
 }

@@ -26,6 +26,44 @@ Only one namespace is added to `globalThis`; generic names such as `help`, `modu
 
 The namespace groups commands under `native`, `jni`, and `fileIo`. `$fk.help()` prints these groups with colored commands, descriptions, and examples; it follows the logger's `color` option, so `color: false` produces plain text. Native hooks, the JNI registration monitor, and file-I/O tracing are installed only when their REPL functions are called, and are connected to the agent teardown lifecycle.
 
+### Tab completion: `$fk.mods` and `$fk.classes`
+
+Frida's REPL completes `<expr>.<Tab>` by listing `Object.getOwnPropertyNames(<expr>)`. These two namespaces are lazy Proxy trees built for that, so every level completes:
+
+```js
+$fk.mods.<Tab>                       // loaded modules; "libc.so" -> libc_so, "libfoo-jni.so" -> libfoo_jni_so
+$fk.mods.libc_so.<Tab>               // exported functions of that module
+$fk.mods.libc_so.open                // { module, name, address, hook, trace }
+$fk.mods.libc_so.open.trace(2)       // log the first 2 args and the return value
+$fk.mods.libc_so.open.hook({ onEnter(args) { console.log(args[0].readCString()); } })
+
+$fk.classes.<Tab>                    // top-level packages of loaded Java classes
+$fk.classes.java.io.File.<Tab>       // declared methods, $init (constructors) and $use
+$fk.classes.java.io.File.exists.overloads
+$fk.classes.java.io.File.exists.trace()                  // every overload: log args and result
+$fk.classes.java.io.File.exists.hook(function () { return true; })
+$fk.classes.java.io.File.$use        // same as Java.use("java.io.File")
+$fk.unhookAll()                      // detach every hook installed from the REPL
+```
+
+Printing a node shows a short summary (`toJSON`), not the whole subtree. The loaded-class list is cached for 10 s, so classes loaded later appear on the next refresh. When two module or export names sanitize to the same key, only the first is listed; use `$fk.native.functions()` for the other. The agent also points the REPL's global `Java` at the kit's bridge instance, so `Java.use()` typed at the prompt and the kit's hooks share one bridge instead of loading a second copy.
+
+### Quick commands (frida-tools REPL)
+
+A line that starts with `.` is a frida-tools quick command: the line is split like a shell command, so no quotes or parentheses are needed. These are registered only when the agent runs inside the REPL.
+
+```text
+.fk [topic]                          help, plus this list
+.mods [filter]                       module names
+.exports <module> [filter]           "name address" for exported functions
+.trace <module> <export> [argCount]  e.g. .trace libc.so open 2
+.classes <filter>                    loaded Java classes (max 500)
+.jtrace <class> <method>             e.g. .jtrace java.io.File exists
+.unhook                              same as $fk.unhookAll()
+```
+
+Frida's own `%autoperform on` wraps each typed expression in `Java.performNow`, so `Java.use(...)` works at the prompt without a `Java.perform` wrapper.
+
 Use `installReplApi(context, options?)` when composing an agent manually. Simple mode installs it through `FridaKit.start()`; generated structured and combined entries call it after `runAgent()`.
 
 ## Core: Agent Runner
