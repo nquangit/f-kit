@@ -1,6 +1,17 @@
 import { Java, installJavaMethodHook, type JavaMethodHookHandle, type JavaMethodImplementation } from "./android/java.js";
 import type { Logger } from "./core/logger.js";
 import { serializeError, type JsonValue } from "./core/serialization.js";
+import {
+  createTraceLimiter,
+  formatJavaArguments,
+  formatJavaBacktrace,
+  formatJavaValue,
+  formatNativeArguments,
+  resolveJavaTraceOptions,
+  resolveNativeTraceOptions,
+  type JavaTraceOptions,
+  type NativeTraceOptions
+} from "./repl-format.js";
 
 /**
  * Lazy namespaces for Frida's REPL. Its completer runs `Object.getOwnPropertyNames(<expr before the dot>)`,
@@ -16,7 +27,7 @@ export interface NativeExportNode {
   name: string;
   address: NativePointer;
   hook(callbacks: InvocationListenerCallbacks): InvocationListener | null;
-  trace(argCount?: number): InvocationListener | null;
+  trace(options?: number | NativeTraceOptions): InvocationListener | null;
 }
 
 export interface JavaMethodNode {
@@ -24,7 +35,7 @@ export interface JavaMethodNode {
   method: string;
   overloads: string[][];
   hook(implementation: JavaMethodImplementation, overload?: string[]): number;
-  trace(): number;
+  trace(options?: JavaTraceOptions): number;
 }
 
 export interface BrowseHooks {
@@ -109,22 +120,40 @@ function exportNode(moduleName: string, name: string, address: NativePointer, ho
     name,
     address,
     hook: callbacks => hooks.hookNative(address, callbacks),
-    trace(argCount = 4) {
-      const label = `${moduleName}!${name}`;
-      return hooks.hookNative(address, {
-        onEnter(args) {
-          const values: string[] = [];
-          for (let index = 0; index < argCount; index += 1) {
-            values.push(args[index].toString());
-          }
-          hooks.logger.info(`-> ${label}`, { args: values, thread: this.threadId });
-        },
-        onLeave(retval) {
-          hooks.logger.info(`<- ${label}`, { retval: retval.toString(), thread: this.threadId });
-        }
-      });
-    }
+    trace: options => traceNativeExport(moduleName, name, address, hooks, options)
   };
+}
+
+export function traceNativeExport(
+  moduleName: string,
+  name: string,
+  address: NativePointer,
+  hooks: BrowseHooks,
+  options: number | NativeTraceOptions = {}
+): InvocationListener | null {
+  const resolved = resolveNativeTraceOptions(options);
+  const label = `${moduleName}!${name}`;
+  const shouldLog = createTraceLimiter(resolved.maxPerSecond, label, hooks.logger);
+  const enabled = Symbol("frida-kit-trace-enabled");
+  return hooks.hookNative(address, {
+    onEnter(args) {
+      const state = this as InvocationContext & Record<symbol, boolean>;
+      state[enabled] = (resolved.threadId === undefined || resolved.threadId === this.threadId) && shouldLog();
+      if (!state[enabled]) {
+        return;
+      }
+      hooks.logger.info(`-> ${label}`, {
+        ...formatNativeArguments(args, this.context, resolved, hooks.logger),
+        thread: this.threadId
+      });
+    },
+    onLeave(retval) {
+      const state = this as InvocationContext & Record<symbol, boolean>;
+      if (state[enabled]) {
+        hooks.logger.info(`<- ${label}`, { retval: safeString(retval), thread: this.threadId });
+      }
+    }
+  });
 }
 
 const classListTtlMs = 10_000;
@@ -200,6 +229,7 @@ interface JavaReflectClass {
 
 interface JavaOverloadInfo {
   argumentTypes: { className: string }[];
+  returnType?: { className: string };
   call(thisArg: unknown, ...args: unknown[]): unknown;
 }
 
@@ -241,14 +271,39 @@ function javaMethodNode(className: string, method: string, hooks: BrowseHooks): 
       return overloadsOf(className, method, hooks.logger).map(overload => overload.argumentTypes.map(type => type.className));
     },
     hook: (implementation, overload) => install(() => implementation, overload),
-    trace: () => install((overload, types) => function (this: unknown, ...args: unknown[]) {
-      const label = `${className}.${method}(${types.join(", ")})`;
-      hooks.logger.info(`-> ${label}`, { args: args.map(safeString) });
-      // Calling the overload from inside its own replacement reaches the original implementation.
-      const result = overload.call(this, ...args);
-      hooks.logger.info(`<- ${label}`, { result: safeString(result) });
-      return result;
-    })
+    trace: (options = {}) => {
+      const resolved = resolveJavaTraceOptions(options);
+      const rateLabel = `${className}.${method}`;
+      const shouldLog = createTraceLimiter(resolved.maxPerSecond, rateLabel, hooks.logger);
+      return install((overload, types) => function (this: unknown, ...args: unknown[]) {
+        const label = `${className}.${method}(${types.join(", ")})`;
+        let enabled = false;
+        try {
+          enabled = shouldLog();
+          if (enabled) {
+            hooks.logger.info(`-> ${label}`, {
+              args: formatJavaArguments(args, types),
+              ...(resolved.backtrace ? { backtrace: formatJavaBacktrace() } : {})
+            });
+          }
+        } catch (error) {
+          hooks.logger.warn(`${label}: failed to format trace arguments`, { error: safeString(error) });
+        }
+
+        // Calling the overload from inside its own replacement reaches the original implementation.
+        const result = overload.call(this, ...args);
+        if (enabled) {
+          try {
+            hooks.logger.info(`<- ${label}`, {
+              result: formatJavaValue(result, overload.returnType?.className)
+            });
+          } catch (error) {
+            hooks.logger.warn(`${label}: failed to format trace result`, { error: safeString(error) });
+          }
+        }
+        return result;
+      });
+    }
   };
 }
 
