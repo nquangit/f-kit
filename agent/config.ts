@@ -5,6 +5,7 @@ export const agentConfig: AgentConfig = {
   name: "cinna-frida-kit-agent",
   logLevel: LogLevel.Debug,
   mirrorLogsToHost: false,
+  waitForParameters: true,
   runtime: {
     template: "library-plus-agent",
     bridgePolicy: "explicit-frida-17"

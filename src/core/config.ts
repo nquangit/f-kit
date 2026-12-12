@@ -5,6 +5,7 @@ export interface AgentConfig {
   logLevel?: LogLevelName;
   mirrorLogsToHost?: boolean;
   runtime?: Record<string, unknown>;
+  waitForParameters?: boolean | number;
 }
 
 export interface RuntimeInfo {
@@ -19,7 +20,8 @@ export const defaultAgentConfig: Required<AgentConfig> = {
   name: "cinna-frida-kit",
   logLevel: LogLevel.Info,
   mirrorLogsToHost: false,
-  runtime: {}
+  runtime: {},
+  waitForParameters: false
 };
 
 export function resolveAgentConfig(config: AgentConfig = {}): Required<AgentConfig> {

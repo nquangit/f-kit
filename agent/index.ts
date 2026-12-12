@@ -5,6 +5,7 @@ import {
   type AgentContext,
   getRuntimeInfo,
   installReplApi,
+  mergeParameters,
   withJava
 } from "../src/index.js";
 import { agentConfig, bypassSslConfig } from "./config.js";
@@ -37,10 +38,29 @@ const androidModule: AgentModule = {
   }
 };
 
+const bypassSslModule: AgentModule = {
+  name: "bypass-ssl",
+  setup(context) {
+    const { bypassSsl: config } = mergeParameters(
+      { bypassSsl: bypassSslConfig },
+      context.parameters,
+      context.logger
+    );
+    context.setState("bypassSslConfig", config);
+
+    const module = createBypassSslModule(config);
+    if (module.enabled === false) {
+      context.logger.debug("module disabled by parameters");
+      return;
+    }
+    return module.setup(context);
+  }
+};
+
 const context = runAgent(agentConfig, [
   runtimeModule,
   androidModule,
-  createBypassSslModule(bypassSslConfig)
+  bypassSslModule
 ]);
 
 installReplApi(context);
