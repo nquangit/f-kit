@@ -27,7 +27,7 @@ After changing `src/`, run `npm run build:lib` again, then rebuild the consuming
 
 ## From GitHub Packages
 
-The package is published privately to `https://npm.pkg.github.com`. You need an account with access to the package.
+The package is public on `https://npm.pkg.github.com`. GitHub Packages' npm registry requires a token for every install, even for public packages: any GitHub account works, using a classic personal access token with `read:packages`.
 
 1. Create a **classic** personal access token with `read:packages` (fine-grained tokens are not supported by the GitHub npm registry).
 2. Put the auth line in your **user-level** `~/.npmrc`, never in a project:

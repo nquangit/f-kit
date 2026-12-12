@@ -1,6 +1,6 @@
 # f-kit Wiki
 
-> This folder is the project wiki, kept as Markdown inside the repository because GitHub wikis are not available for this private repo. Pages follow wiki naming (`Page-Name.md`) and link to each other with relative `.md` links, so they read the same when browsing `docs/wiki/` on GitHub. Navigation: [_Sidebar](_Sidebar.md).
+> This folder is the source of the [GitHub wiki](https://github.com/nquangit/f-kit/wiki). Pages follow wiki naming (`Page-Name.md`) and link to each other with relative `.md` links, so they also read correctly when browsing `docs/wiki/` on GitHub. Edit them here, then sync the wiki. Navigation: [_Sidebar](_Sidebar.md).
 
 `@nquangit/f-kit` is a Frida 17+ TypeScript kit for Android and iOS. It ships:
 

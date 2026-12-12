@@ -35,9 +35,9 @@ Triggered by any pushed `v*` tag:
 
 ## Visibility
 
-- The package is private. A first publish to GitHub Packages defaults to private, and it inherits access permissions from the linked repository (via the `repository` field), not its visibility.
-- Making a package public is **irreversible**. Leave visibility alone unless that is intended.
-- Package settings: `https://github.com/users/nquangit/packages/npm/package/f-kit`.
+- The package is public, like the repository. A public package cannot be made private again.
+- It inherits access permissions (who can publish) from the linked repository via the `repository` field.
+- Package settings: `https://github.com/users/nquangit/packages/npm/f-kit/settings`.
 
 ## Publish by hand (fallback)
 

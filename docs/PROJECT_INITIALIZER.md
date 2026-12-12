@@ -63,7 +63,7 @@ Options:
 - `--force`: overwrite generated files.
 - `--install`: run `npm install` after scaffolding.
 - `--no-install`: skip install. This is the default.
-- `--link <file|registry|none>`: choose dependency link mode. Default is `file`. `registry` depends on `@nquangit/f-kit@^<kit version>` from the private GitHub Packages registry and writes a project `.npmrc` with only the `@nquangit` scope mapping; the `read:packages` token stays in your user-level `~/.npmrc` (see [Publishing](PUBLISHING.md)).
+- `--link <file|registry|none>`: choose dependency link mode. Default is `file`. `registry` depends on `@nquangit/f-kit@^<kit version>` from GitHub Packages and writes a project `.npmrc` with only the `@nquangit` scope mapping; the `read:packages` token stays in your user-level `~/.npmrc` (see [Publishing](PUBLISHING.md)).
 - `--kit-path <path>`: override the path used in the `@nquangit/f-kit` file link.
 - `-h`, `--help`: print CLI help.
 

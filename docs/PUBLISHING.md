@@ -1,6 +1,6 @@
 # Publishing
 
-`@nquangit/f-kit` is published to the GitHub Packages npm registry (`https://npm.pkg.github.com`) from the private repository `github.com/nquangit/f-kit`. The package is private: a first publish defaults to private, and only accounts with access to it can install it. Making a package public later is irreversible, so leave its visibility alone unless that is intended.
+`@nquangit/f-kit` is published to the GitHub Packages npm registry (`https://npm.pkg.github.com`) from the public repository `github.com/nquangit/f-kit`. The package is public (switched from private on 2026-12-12; this cannot be undone). GitHub Packages' npm registry requires a token for every install, even for public packages: any GitHub account works, using a classic personal access token with `read:packages`.
 
 ## Release A Version
 
@@ -59,7 +59,7 @@ In GitHub Actions of another repository, `GITHUB_TOKEN` can install the package 
 
 ## Visibility And Access
 
-- Package settings live at `https://github.com/users/nquangit/packages/npm/package/f-kit`.
+- Package settings live at `https://github.com/users/nquangit/packages/npm/f-kit/settings`. The package is public; GitHub does not allow a public package to become private again.
 - The package is linked to the repository through the `repository` field and inherits its access permissions, not its visibility.
 - Deleted versions can be restored for 30 days; deleting needs `delete:packages`.
 

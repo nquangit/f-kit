@@ -2,7 +2,7 @@
 
 Reusable Frida 17+ TypeScript helpers for Android and iOS, with simple JavaScript, structured TypeScript, and combined project scaffolds.
 
-This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@nquangit/f-kit` (from source or from the private GitHub Packages registry), then import only the helpers you need.
+This project is designed to become the shared library for future Frida projects. Build it once into `lib/`, install it into another Frida TypeScript project as `@nquangit/f-kit` (from source or from GitHub Packages), then import only the helpers you need.
 
 ## Features
 
@@ -39,7 +39,7 @@ frida -U -f <bundle.id> -l dist/agent.js
 
 ## Install From GitHub Packages
 
-The package is published privately to GitHub Packages. Put a classic personal access token with `read:packages` in your user-level `~/.npmrc` (never in a project):
+The package is public on GitHub Packages. GitHub Packages' npm registry requires a token for every install, even for public packages: any GitHub account works, using a classic personal access token with `read:packages`. Put the token in your user-level `~/.npmrc` (never in a project):
 
 ```ini
 //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
@@ -62,8 +62,8 @@ Releases are published by `.github/workflows/publish.yml` when a `v*` tag matchi
 
 ## Documentation
 
-- [Wiki](docs/wiki/Home.md): task-oriented guides (install, Android and iOS quick starts, REPL, modules, releasing, troubleshooting).
-- [Publishing](docs/PUBLISHING.md): release a new version to the private GitHub Packages registry and consume it.
+- [Wiki](https://github.com/nquangit/f-kit/wiki) (source in [docs/wiki](docs/wiki/Home.md)): task-oriented guides (install, Android and iOS quick starts, REPL, modules, releasing, troubleshooting).
+- [Publishing](docs/PUBLISHING.md): release a new version to GitHub Packages and consume it.
 - [Implementation Guide](docs/IMPLEMENTATION_GUIDE.md): build this project, store/use `lib/`, and import it in another Frida TypeScript project.
 - [API Reference](docs/API_REFERENCE.md): every public helper, type, and current agent module.
 - [Extending Guide](docs/EXTENDING.md): how to add future core, Android, iOS, Flutter, native, and agent functions cleanly.
