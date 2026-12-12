@@ -1,6 +1,6 @@
 {
   "name": "@nquangit/f-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Reusable Frida 17+ TypeScript library and agent scaffold for Android and iOS.",
   "repository": {
     "type": "git",
