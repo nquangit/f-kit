@@ -16,6 +16,8 @@ export interface AndroidRootBypassConfig {
   enabled?: boolean;
   delayMs?: number;
   javaHooks?: boolean;
+  /** Enable high-frequency String.contains and BufferedReader.readLine hooks; defaults to false. */
+  hotJavaHooks?: boolean;
   nativeHooks?: boolean;
   packages?: string[];
   binaries?: string[];
@@ -65,6 +67,7 @@ export function createAndroidRootBypassModule(config: AndroidRootBypassConfig = 
       const replacementPackage = config.replacementPackage ?? "org.cinna.frida.missing";
       const replacementCommand = config.replacementCommand ?? "grep";
       const javaHooks: JavaMethodHookHandle[] = [];
+      const javaRestores: Array<() => void> = [];
       const nativeHooks: InvocationListener[] = [];
       let stopped = false;
       let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
@@ -82,7 +85,9 @@ export function createAndroidRootBypassModule(config: AndroidRootBypassConfig = 
             properties,
             replacementPackage,
             replacementCommand,
+            hotJavaHooks: config.hotJavaHooks ?? false,
             hooks: javaHooks,
+            restores: javaRestores,
             logger: context.logger
           });
           context.setState("androidRootBypass", {
@@ -117,7 +122,18 @@ export function createAndroidRootBypassModule(config: AndroidRootBypassConfig = 
         }
         withJava(() => {
           while (javaHooks.length > 0) {
-            javaHooks.pop()?.detach();
+            try {
+              javaHooks.pop()?.detach();
+            } catch (error) {
+              context.logger.error("failed to detach Java root-bypass hook", serializeError(error));
+            }
+          }
+          while (javaRestores.length > 0) {
+            try {
+              javaRestores.pop()?.();
+            } catch (error) {
+              context.logger.error("failed to restore Java root-bypass value", serializeError(error));
+            }
           }
           context.setState("androidRootBypass", {
             enabled: true,
@@ -136,11 +152,33 @@ interface InstallJavaOptions {
   properties: Record<string, string>;
   replacementPackage: string;
   replacementCommand: string;
+  hotJavaHooks: boolean;
   hooks: JavaMethodHookHandle[];
+  restores: Array<() => void>;
   logger: Logger;
 }
 
 function installJavaHooks(options: InstallJavaOptions): void {
+  try {
+    const tagsField = useClass("android.os.Build").TAGS as { value: unknown } | undefined;
+    if (tagsField !== undefined) {
+      const originalTags = tagsField.value;
+      const tags = String(originalTags ?? "");
+      if (tags.includes("test-keys")) {
+        tagsField.value = tags.replace(/test-keys/g, "release-keys");
+        options.restores.push(() => {
+          tagsField.value = originalTags;
+        });
+        options.logger.info("hiding test-keys build tag");
+      }
+    }
+  } catch (error) {
+    options.logger.debug("optional root-bypass target unavailable", {
+      target: "android.os.Build.TAGS",
+      error: serializeError(error)
+    });
+  }
+
   installCallingHook(
     "android.app.ApplicationPackageManager",
     "getPackageInfo",
@@ -188,13 +226,15 @@ function installJavaHooks(options: InstallJavaOptions): void {
     });
   }
 
-  installCallingHook("java.lang.String", "contains", ["java.lang.CharSequence"], options.hooks, options.logger, (target, thisArg, args) => {
-    if (String(args[0]) === "test-keys") {
-      options.logger.info("hiding test-keys build tag");
-      return false;
-    }
-    return target.call(thisArg, ...args);
-  });
+  if (options.hotJavaHooks) {
+    installCallingHook("java.lang.String", "contains", ["java.lang.CharSequence"], options.hooks, options.logger, (target, thisArg, args) => {
+      if (String(args[0]) === "test-keys") {
+        options.logger.info("hiding test-keys build tag");
+        return false;
+      }
+      return target.call(thisArg, ...args);
+    });
+  }
 
   installCallingHook("android.os.SystemProperties", "get", ["java.lang.String"], options.hooks, options.logger, (target, thisArg, args) => {
     const key = String(args[0]);
@@ -206,16 +246,18 @@ function installJavaHooks(options: InstallJavaOptions): void {
     return target.call(thisArg, ...args);
   });
 
-  installCallingHook("java.io.BufferedReader", "readLine", ["boolean"], options.hooks, options.logger, (target, thisArg, args) => {
-    const line = target.call(thisArg, ...args);
-    if (line === null || line === undefined) {
-      return line;
-    }
-    const text = String(line);
-    return text.includes("ro.build.tags=test-keys")
-      ? text.replace("ro.build.tags=test-keys", "ro.build.tags=release-keys")
-      : line;
-  });
+  if (options.hotJavaHooks) {
+    installCallingHook("java.io.BufferedReader", "readLine", ["boolean"], options.hooks, options.logger, (target, thisArg, args) => {
+      const line = target.call(thisArg, ...args);
+      if (line === null || line === undefined) {
+        return line;
+      }
+      const text = String(line);
+      return text.includes("ro.build.tags=test-keys")
+        ? text.replace("ro.build.tags=test-keys", "ro.build.tags=release-keys")
+        : line;
+    });
+  }
 
   installCallingHook("java.lang.ProcessBuilder", "start", [], options.hooks, options.logger, (target, thisArg, args) => {
     const processBuilder = asJavaObject(thisArg);

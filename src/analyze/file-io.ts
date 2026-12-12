@@ -21,6 +21,7 @@ interface JavaMethodDispatcher {
 
 interface NativeIoContext {
   context: CpuContext;
+  ioCapture?: boolean;
   ioPath?: string | null;
   ioBuffer?: NativePointer;
   ioCount?: number;
@@ -98,9 +99,9 @@ function installFileIoMonitor(
   const nativeHooks: InvocationListener[] = [];
   const javaPaths = new Map<string, string>();
   const nativePaths = new Map<number, string>();
+  const activeJavaThreads = new Set<number>();
   const storedEvents: FileIoEvent[] = [];
   let eventCount = 0;
-  let limitLogged = false;
   let emitting = false;
   let stopped = false;
 
@@ -113,56 +114,21 @@ function installFileIoMonitor(
     });
   };
 
-  const emit = (event: FileIoEvent): void => {
-    if (stopped || emitting || !pathAllowed(event.path, config)) {
+  const stop = (limitReached = false): void => {
+    if (stopped) {
+      javaPaths.clear();
+      nativePaths.clear();
+      activeJavaThreads.clear();
       return;
     }
-    emitting = true;
-    try {
-      eventCount += 1;
-      if (eventCount > config.maxEvents) {
-        if (!limitLogged) {
-          limitLogged = true;
-          context.logger.warn("file I/O event limit reached", { maxEvents: config.maxEvents });
-        }
-        return;
-      }
-      storedEvents.push(event);
-      while (storedEvents.length > config.maxStoredEvents) {
-        storedEvents.shift();
-      }
-      updateState("active");
-      if (config.logEvents) {
-        context.logger.info(`${event.source} file ${event.operation}`, event);
-      }
-    } finally {
-      emitting = false;
-    }
-  };
-
-  if (config.native) {
-    installNativeHooks(context, config, nativePaths, nativeHooks, emit);
-  }
-
-  if (config.java) {
-    if (!Java.available) {
-      context.logger.warn("Java VM unavailable; Java file I/O hooks skipped");
-    } else {
-      Java.perform(() => {
-        if (!stopped) {
-          installJavaHooks(context, config, javaPaths, javaHooks, emit);
-        }
-      });
-    }
-  }
-
-  updateState("active");
-  return () => {
     stopped = true;
+    if (limitReached) {
+      context.logger.warn("file I/O event limit reached", { maxEvents: config.maxEvents });
+    }
     if (javaHooks.length > 0) {
       // Restoring .implementation needs an attached JNIEnv, like every other module's teardown.
       withJava(() => {
-        for (const hook of javaHooks.reverse()) {
+        for (const hook of javaHooks.splice(0).reverse()) {
           try {
             hook.detach();
           } catch (error) {
@@ -171,7 +137,7 @@ function installFileIoMonitor(
         }
       }, { logger: context.logger, now: true });
     }
-    for (const hook of nativeHooks.reverse()) {
+    for (const hook of nativeHooks.splice(0).reverse()) {
       try {
         hook.detach();
       } catch (error) {
@@ -180,8 +146,63 @@ function installFileIoMonitor(
     }
     javaPaths.clear();
     nativePaths.clear();
+    activeJavaThreads.clear();
     updateState("stopped");
   };
+
+  const shouldCapture = (path: string | null): boolean => {
+    return !stopped && !emitting && eventCount < config.maxEvents && pathAllowed(path, config);
+  };
+
+  const emit = (event: FileIoEvent): void => {
+    if (emitting || !shouldCapture(event.path)) {
+      return;
+    }
+    emitting = true;
+    let limitReached = false;
+    try {
+      eventCount += 1;
+      storedEvents.push(event);
+      while (storedEvents.length > config.maxStoredEvents) {
+        storedEvents.shift();
+      }
+      updateState("active");
+      if (config.logEvents) {
+        context.logger.info(`${event.source} file ${event.operation}`, event);
+      }
+      limitReached = eventCount >= config.maxEvents;
+    } finally {
+      emitting = false;
+    }
+    if (limitReached) {
+      // Detach outside the hook callback that is running right now (Java replacement or Interceptor).
+      setTimeout(() => stop(true), 0);
+    }
+  };
+
+  if (config.maxEvents === 0) {
+    stop(true);
+    return stop;
+  }
+
+  if (config.native) {
+    installNativeHooks(context, config, nativePaths, nativeHooks, () => stopped, shouldCapture, emit);
+  }
+
+  if (config.java) {
+    if (!Java.available) {
+      context.logger.warn("Java VM unavailable; Java file I/O hooks skipped");
+    } else {
+      Java.perform(() => {
+        if (!stopped) {
+          installJavaHooks(context, config, javaPaths, javaHooks, activeJavaThreads, emit);
+        }
+      });
+    }
+  }
+
+  updateState("active");
+  return stop;
 }
 
 function installNativeHooks(
@@ -189,6 +210,8 @@ function installNativeHooks(
   config: Required<FileIoMonitorConfig>,
   paths: Map<number, string>,
   hooks: InvocationListener[],
+  isStopped: () => boolean,
+  shouldCapture: (path: string | null) => boolean,
   emit: (event: FileIoEvent) => void
 ): void {
   const attached = new Set<string>();
@@ -213,12 +236,19 @@ function installNativeHooks(
     attachOnce(name, {
       onEnter(this: NativeIoContext, args) {
         this.ioPath = readCString(args[0]);
+        this.ioCapture = shouldCapture(this.ioPath);
+        if (!this.ioCapture) {
+          return;
+        }
         this.ioBacktrace = nativeBacktrace(this.context, config);
       },
       onLeave(this: NativeIoContext, retval) {
         const descriptor = retval.toInt32();
-        if (descriptor >= 0 && this.ioPath !== null && this.ioPath !== undefined) {
+        if (!isStopped() && descriptor >= 0 && this.ioPath !== null && this.ioPath !== undefined) {
           paths.set(descriptor, this.ioPath);
+        }
+        if (!this.ioCapture) {
+          return;
         }
         emit(makeEvent("native", "open", this.ioPath ?? null, descriptor, null, null, null, this.ioBacktrace));
       }
@@ -229,12 +259,19 @@ function installNativeHooks(
     attachOnce(name, {
       onEnter(this: NativeIoContext, args) {
         this.ioPath = readCString(args[1]);
+        this.ioCapture = shouldCapture(this.ioPath);
+        if (!this.ioCapture) {
+          return;
+        }
         this.ioBacktrace = nativeBacktrace(this.context, config);
       },
       onLeave(this: NativeIoContext, retval) {
         const descriptor = retval.toInt32();
-        if (descriptor >= 0 && this.ioPath !== null && this.ioPath !== undefined) {
+        if (!isStopped() && descriptor >= 0 && this.ioPath !== null && this.ioPath !== undefined) {
           paths.set(descriptor, this.ioPath);
+        }
+        if (!this.ioCapture) {
+          return;
         }
         emit(makeEvent("native", "open", this.ioPath ?? null, descriptor, null, null, null, this.ioBacktrace));
       }
@@ -243,13 +280,20 @@ function installNativeHooks(
 
   attachOnce("read", {
     onEnter(this: NativeIoContext, args) {
+      this.ioDescriptor = args[0].toInt32();
+      this.ioPath = paths.get(this.ioDescriptor) ?? null;
+      this.ioCapture = shouldCapture(this.ioPath);
+      if (!this.ioCapture) {
+        return;
+      }
       this.ioCount = args[2].toUInt32();
       this.ioBuffer = args[1];
-      this.ioPath = paths.get(args[0].toInt32()) ?? null;
       this.ioBacktrace = nativeBacktrace(this.context, config);
-      this.ioDescriptor = args[0].toInt32();
     },
     onLeave(this: NativeIoContext, retval) {
+      if (!this.ioCapture || !shouldCapture(this.ioPath ?? null)) {
+        return;
+      }
       const actual = retval.toInt32();
       const descriptor = this.ioDescriptor ?? null;
       emit(makeEvent(
@@ -268,12 +312,19 @@ function installNativeHooks(
   attachOnce("write", {
     onEnter(this: NativeIoContext, args) {
       this.ioDescriptor = args[0].toInt32();
-      this.ioCount = args[2].toUInt32();
       this.ioPath = paths.get(this.ioDescriptor) ?? null;
+      this.ioCapture = shouldCapture(this.ioPath);
+      if (!this.ioCapture) {
+        return;
+      }
+      this.ioCount = args[2].toUInt32();
       this.ioDataHex = readHex(args[1], this.ioCount, config);
       this.ioBacktrace = nativeBacktrace(this.context, config);
     },
     onLeave(this: NativeIoContext, retval) {
+      if (!this.ioCapture) {
+        return;
+      }
       emit(makeEvent(
         "native",
         "write",
@@ -292,11 +343,17 @@ function installNativeHooks(
       const descriptor = args[0].toInt32();
       this.ioPath = paths.get(descriptor) ?? null;
       this.ioDescriptor = descriptor;
+      this.ioCapture = shouldCapture(this.ioPath);
+      if (!this.ioCapture) {
+        return;
+      }
       this.ioBacktrace = nativeBacktrace(this.context, config);
     },
     onLeave(this: NativeIoContext) {
       const descriptor = this.ioDescriptor ?? null;
-      emit(makeEvent("native", "close", this.ioPath ?? null, descriptor, null, null, null, this.ioBacktrace));
+      if (this.ioCapture) {
+        emit(makeEvent("native", "close", this.ioPath ?? null, descriptor, null, null, null, this.ioBacktrace));
+      }
       if (descriptor !== null) {
         paths.delete(descriptor);
       }
@@ -309,6 +366,7 @@ function installJavaHooks(
   config: Required<FileIoMonitorConfig>,
   paths: Map<string, string>,
   hooks: JavaMethodHookHandle[],
+  activeThreads: Set<number>,
   emit: (event: FileIoEvent) => void
 ): void {
   for (const className of ["java.io.FileInputStream", "java.io.FileOutputStream"]) {
@@ -318,7 +376,7 @@ function installJavaHooks(
       : [["java.lang.String"], ["java.lang.String", "boolean"], ["java.io.File"], ["java.io.File", "boolean"]];
 
     for (const overload of constructorOverloads) {
-      installJavaHook(context, hooks, className, "$init", overload, target => function (...args: unknown[]) {
+      installJavaHook(context, hooks, activeThreads, className, "$init", overload, target => function (...args: unknown[]) {
         const result = target.call(this, ...args);
         const path = javaPath(args[0]);
         paths.set(javaObjectKey(this), path);
@@ -327,7 +385,7 @@ function installJavaHooks(
       });
     }
 
-    installJavaHook(context, hooks, className, "close", [], target => function (...args: unknown[]) {
+    installJavaHook(context, hooks, activeThreads, className, "close", [], target => function (...args: unknown[]) {
       const key = javaObjectKey(this);
       const path = paths.get(key) ?? null;
       const result = target.call(this, ...args);
@@ -337,7 +395,7 @@ function installJavaHooks(
     });
 
     if (isInput) {
-      installJavaHook(context, hooks, className, "read", [], target => function (...args: unknown[]) {
+      installJavaHook(context, hooks, activeThreads, className, "read", [], target => function (...args: unknown[]) {
         const result = Number(target.call(this, ...args));
         emit(makeEvent(
           "java",
@@ -353,7 +411,7 @@ function installJavaHooks(
       });
 
       for (const overload of [["[B"], ["[B", "int", "int"]]) {
-        installJavaHook(context, hooks, className, "read", overload, target => function (...args: unknown[]) {
+        installJavaHook(context, hooks, activeThreads, className, "read", overload, target => function (...args: unknown[]) {
           const result = Number(target.call(this, ...args));
           const offset = overload.length === 3 ? Number(args[1]) : 0;
           const requested = overload.length === 3 ? Number(args[2]) : javaArrayLength(args[0]);
@@ -371,7 +429,7 @@ function installJavaHooks(
         });
       }
     } else {
-      installJavaHook(context, hooks, className, "write", ["int"], target => function (...args: unknown[]) {
+      installJavaHook(context, hooks, activeThreads, className, "write", ["int"], target => function (...args: unknown[]) {
         const value = Number(args[0]) & 0xff;
         emit(makeEvent(
           "java",
@@ -387,7 +445,7 @@ function installJavaHooks(
       });
 
       for (const overload of [["[B"], ["[B", "int", "int"]]) {
-        installJavaHook(context, hooks, className, "write", overload, target => function (...args: unknown[]) {
+        installJavaHook(context, hooks, activeThreads, className, "write", overload, target => function (...args: unknown[]) {
           const offset = overload.length === 3 ? Number(args[1]) : 0;
           const requested = overload.length === 3 ? Number(args[2]) : javaArrayLength(args[0]);
           emit(makeEvent(
@@ -410,6 +468,7 @@ function installJavaHooks(
 function installJavaHook(
   context: AgentContext,
   hooks: JavaMethodHookHandle[],
+  activeThreads: Set<number>,
   className: string,
   methodName: string,
   overload: string[],
@@ -419,11 +478,23 @@ function installJavaHook(
     const klass = Java.use(className) as unknown as JavaObject;
     const dispatcher = klass[methodName] as JavaMethodDispatcher;
     const target = dispatcher.overload(...overload);
+    const hookedImplementation = implementation(target);
     const hook = installJavaMethodHook({
       className,
       methodName,
       overload,
-      implementation: implementation(target),
+      implementation(this: unknown, ...args: unknown[]) {
+        const threadId = Process.getCurrentThreadId();
+        if (activeThreads.has(threadId)) {
+          return target.call(this, ...args);
+        }
+        activeThreads.add(threadId);
+        try {
+          return hookedImplementation.apply(this, args);
+        } finally {
+          activeThreads.delete(threadId);
+        }
+      },
       logger: context.logger
     });
     if (hook !== null) {

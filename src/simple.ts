@@ -144,6 +144,11 @@ export function startSimpleAgent(options: SimpleAgentOptions = {}): SimpleAgent 
     createAndroidSslPinningBypassModule(sslPinningBypass),
     createFlutterBurpModule(flutterBurp)
   ]);
+  if (certRepinning.enabled && sslPinningBypass.enabled) {
+    context.logger.warn(
+      "certRepinning and sslPinningBypass both replace SSLContext.init; enable only one TLS strategy"
+    );
+  }
   installReplApi(context);
 
   return {
@@ -181,6 +186,7 @@ const defaultRootBypassConfig: AndroidRootBypassConfig = {
   enabled: false,
   delayMs: 0,
   javaHooks: true,
+  hotJavaHooks: false,
   nativeHooks: true
 };
 

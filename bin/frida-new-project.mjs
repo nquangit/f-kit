@@ -540,6 +540,7 @@ export const projectConfig: ProjectConfig = {
     enabled: false,
     delayMs: 0,
     javaHooks: true,
+    hotJavaHooks: false,
     nativeHooks: true
   },
   certRepinning: {
@@ -746,6 +747,7 @@ function renderSimpleAgent(name) {
     enabled: false,
     delayMs: 0,
     javaHooks: true,
+    hotJavaHooks: false,
     nativeHooks: true
   },
   certRepinning: {
