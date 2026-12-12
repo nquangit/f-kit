@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:lib
+      - run: npm run build:agent
+      - run: npm run build:agent:debug
+      # Hosted runners may restrict ptrace even for a process owned by the job.
+      - run: npm run smoke
+        continue-on-error: true

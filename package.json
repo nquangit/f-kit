@@ -50,6 +50,8 @@
     "build:lib": "tsc -p tsconfig.lib.json",
     "build:agent": "node scripts/build-agent.mjs release",
     "build:agent:debug": "node scripts/build-agent.mjs debug",
+    "smoke": "node scripts/smoke.mjs",
+    "doctor": "node scripts/doctor.mjs",
     "dev": "node scripts/dev.mjs",
     "prewatch": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\"",
     "watch": "node scripts/build-agent.mjs watch"

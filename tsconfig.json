@@ -12,6 +12,6 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*.ts", "agent/**/*.ts", "examples/**/*.ts"],
+  "include": ["src/**/*.ts", "agent/**/*.ts", "examples/**/*.ts", "scripts/smoke/**/*.ts"],
   "exclude": ["node_modules", "dist", "lib"]
 }
