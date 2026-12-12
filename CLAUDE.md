@@ -12,11 +12,15 @@ npm run build:lib          # src/ -> lib/ (.js + .d.ts + maps), via tsconfig.lib
 npm run build:agent        # agent/index.ts -> dist/agent.js (terser, no source maps)
 npm run build:agent:debug  # -> dist/agent.debug.js (source maps, no compression)
 npm run watch              # rebuild dist/agent.debug.js on change
+npm run smoke              # device-free integration test: builds scripts/smoke/agent.ts, runs it in PING.EXE (Windows) / sleep (Unix)
+npm run doctor             # host frida CLI vs npm frida/frida-compile/frida-java-bridge versions
+npm run repl -- <frida args>          # bin/fk-repl.py: frida CLI with extended completion
+python bin/fk-repl.py --self-check    # completer check against a live local process (Windows)
 npm run dev -- -U -f <package.name>   # runs `frida -l agent/index.ts <args>` (Frida compiles TS directly)
 node scripts/build-agent.mjs release path\to\other.js   # bundle another entry; a .js entry is built in "simple" (legacy) mode
 ```
 
-There is no test runner. Verification = `typecheck` + `build:lib` + `build:agent` all clean, plus a manual run on a device (`frida -U -f <pkg> -l dist/agent.js`). New behavior gets an example in `examples/` or a manual check written up in `docs/`.
+There is no unit-test runner. Verification = `typecheck`, `build:lib`, `build:agent` clean + `npm run smoke` (add a check to `scripts/smoke/agent.ts` for new native/REPL behavior) + `fk-repl --self-check` when touching `bin/fk-repl.py`. Java/Android behavior still needs a manual run on a device (`frida -U -f <pkg> -l dist/agent.js`). Quick live check on the host: `frida -f C:\Windows\System32\PING.EXE -q --kill-on-exit -l dist/agent.debug.js -l check.js` (scripts passed with several `-l` share one global scope; `-e` loses double quotes on Windows). CI (`.github/workflows/ci.yml`) runs the same on Linux, smoke non-blocking.
 
 ## Architecture
 
@@ -32,6 +36,8 @@ There is no test runner. Verification = `typecheck` + `build:lib` + `build:agent
 **Two consumer-facing facades built on the library:**
 - `src/simple.ts`: `createSimpleApi()`, the `FridaKit.start({...})` facade for plain-JS projects. `scripts/build-agent.mjs` builds a `.js` entry by wrapping its source in a bootstrap. The bootstrap injects `Java` and `FridaKit`, then runs the source with `Script.evaluate`.
 - `src/repl.ts`: `installReplApi(context)`, which installs the `$fk` global for the Frida REPL (`$fk.help()`, `$fk.native.*`, …). It does not overwrite an existing global, and its helpers install no hooks unless called. `src/repl-browse.ts` builds `$fk.mods` and `$fk.classes`. These are lazy Proxy trees whose `ownKeys` feed frida-tools' tab completer, which calls `Object.getOwnPropertyNames` on the expression before the dot, and whose `toJSON` keeps printing them cheap. It also points the REPL's global `Java` at the kit's bridge instance.
+
+**Runtime parameters.** `AgentConfig.waitForParameters` makes `runAgent` delay module setup until frida-tools/Gadget call the `init(stage, parameters)` RPC export (`frida -P '{...}'`), with a timeout fallback. Modules read `context.parameters` and use `mergeParameters`. Keep real target values out of git: pass them with `-P`.
 
 **Agent (`agent/`).** `agent/index.ts` wires a few inline modules and `agent/modules/bypass-ssl.ts`. That module combines Flutter/Burp with a target-specific security-detector hook. Target values (hosts, ports, class names) belong in `agent/config.ts`, not in `src/`.
 

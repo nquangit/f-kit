@@ -52,6 +52,7 @@
     "build:agent:debug": "node scripts/build-agent.mjs debug",
     "smoke": "node scripts/smoke.mjs",
     "doctor": "node scripts/doctor.mjs",
+    "repl": "python bin/fk-repl.py",
     "dev": "node scripts/dev.mjs",
     "prewatch": "node -e \"require('fs').mkdirSync('dist',{recursive:true})\"",
     "watch": "node scripts/build-agent.mjs watch"

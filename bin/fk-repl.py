@@ -159,7 +159,7 @@ class FkCompleter(frida_repl.FridaCompleter):
             f".slice(0, {MAX_ITEMS}).map(key => {{ "
             "let value; try { value = object[key]; } catch (_) { return [key, \"unknown\"]; } "
             "const kind = typeof value; "
-            "return [key, kind === \"function\" ? `function (${value.length} args)` : kind]; }}); }})()"
+            "return [key, kind === \"function\" ? `function (${value.length} args)` : kind]; }); })()"
         )
         if not isinstance(values, list):
             return []
@@ -320,6 +320,9 @@ def self_check() -> None:
         agent_script.on("message", lambda _message, _data: None)
         agent_script.load()
         evaluator_script = session.create_script(
+            # Scripts do not share globals, so stub $fk here: this still executes the JS that
+            # _fk_completions generates (a syntax error there would return no completions).
+            'globalThis.$fk = { mods: { KERNEL32_DLL: { Sleep() {}, SleepEx() {}, Beep() {} } } }; '
             'rpc.exports.fkEvaluate = expression => Script.evaluate('
             '"/fk-repl-self-check.js", expression);',
             name="fk-repl-self-check",
@@ -340,6 +343,12 @@ def self_check() -> None:
             if not any(expected.lower() in value.lower() for value in actual):
                 raise AssertionError(f"{source!r}: expected {expected!r}, got {actual[:10]!r}")
             print(f"PASS {source!r} -> {expected}")
+
+        # Call the $fk path directly: get_completions falls back to the base completer on [] and would hide a bug here.
+        direct = completer._fk_completions("$fk.mods.KERNEL32_DLL", "Sle")
+        if not any(c.text == "Sleep" and c.display_meta_text for c in direct):
+            raise AssertionError(f"$fk completion query returned {[c.text for c in direct]!r}")
+        print("PASS $fk query runs in the agent and returns Sleep with display_meta")
     finally:
         if session is not None:
             session.detach()

@@ -66,6 +66,40 @@ Frida's own `%autoperform on` wraps each typed expression in `Java.performNow`, 
 
 Use `installReplApi(context, options?)` when composing an agent manually. Simple mode installs it through `FridaKit.start()`; generated structured and combined entries call it after `runAgent()`.
 
+### Tracing and inspection
+
+Native exports accept either the old argument count or an options object. Java methods take `{ backtrace, maxPerSecond }`. Java traces format strings, `byte[]` (hex + UTF-8 preview), Java arrays, `Map` and `List`. Formatting never breaks the original call. Calls over `maxPerSecond` (default 50) are dropped and summarised in one warning.
+
+```js
+$fk.mods.libtarget_so.encrypt.trace(2);
+$fk.mods.libtarget_so.encrypt.trace({ argCount: 4, backtrace: true, maxPerSecond: 50, threadId: 1234, hex: { arg: 0, length: 64 } });
+$fk.classes.com.example.Target.send.trace({ backtrace: true });
+
+const target = $fk.java.instances("com.example.Target", 20)[0];   // Java.choose, stops at max
+$fk.java.fields(target);                                          // declared fields up to java.lang.Object
+$fk.mem.dump("0x1234", 128);                                      // safe hexdump
+$fk.mem.str("0x1234", 64);                                        // safe UTF-8 read
+```
+
+Quick command: `.dump <address> [length]`.
+
+### `fk-repl`: completion beyond the stock REPL
+
+`npm run repl -- <frida arguments>` (or `python bin/fk-repl.py ...`) is the `frida` CLI with an extended completer (frida-tools 14.x). It adds:
+
+- quick-command names with descriptions after `.`;
+- arguments of quick commands: `.trace <module> <export>`, `.exports <module>`, `.jtrace <class> <method>`;
+- names inside strings: `Java.use("`, `Process.getModuleByName("`, `$fk.native.functions("`, `$fk.jni.exports("`, `Module.load("`;
+- `$fk.*` keys with their kind (`function (2 args)`, `object`) as metadata.
+
+```powershell
+npm run build:agent:debug
+npm run repl -- -U -f <package.name> -l dist/agent.debug.js
+python bin/fk-repl.py --self-check   # device-free check on PING.EXE (Windows)
+```
+
+Every lookup has a 1 s timeout and returns no completions on error, so the prompt never blocks.
+
 ## Core: Agent Runner
 
 ### Simple JavaScript Facade
@@ -102,7 +136,7 @@ const agent = FridaKit.start({
 const log = agent.createLogger("hook");
 ```
 
-`logging`, `analyzer`, `detectionHooks`, and `fileIo` accept either a boolean or an options object. Logging defaults to enabled; the other components default to disabled when omitted. `rootBypass`, `certRepinning`, `sslPinningBypass`, and `flutterBurp` accept `false` or their module config. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
+`logging`, `analyzer`, `detectionHooks`, and `fileIo` accept either a boolean or an options object. Logging defaults to enabled; the other components default to disabled when omitted. `rootBypass`, `certRepinning`, `sslPinningBypass`, and `flutterBurp` accept `false` or their module config. `certRepinning` and `sslPinningBypass` both replace `SSLContext.init`; enabling both logs a warning. They are disabled when omitted; a supplied config is enabled unless it contains `enabled: false`.
 
 `SimpleApi` exposes:
 
@@ -128,6 +162,22 @@ Default RPC exports:
 - `getStateValue(key)`
 - `setLogLevel(level)`
 - `unload()`
+
+### Runtime parameters (`frida -P`)
+
+Target-specific values (proxy host, target hosts, class names) can be passed at runtime instead of being committed in `agent/config.ts`:
+
+```powershell
+frida -U -f com.app -l dist/agent.js -P '{"bypassSsl":{"flutterBurp":{"burpHost":"10.0.0.2","burpPort":8080,"targets":[{"host":"api.app.com","port":443}]}}}'
+```
+
+frida-tools and Gadget call the script's `init(stage, parameters)` RPC export after load and before resuming a spawned process. With `waitForParameters: true` (1000 ms) or a number of milliseconds in `AgentConfig`, `runAgent` delays module setup until `init` arrives. If it never arrives, setup runs after the timeout with `{}` and logs a warning. The default (`false`) starts immediately, as before. Modules read `context.parameters` and `context.stage`. `getAgentParameters()` returns them outside setup. Rules of `mergeParameters(defaults, parameters, logger?)`:
+
+- objects are deep-merged and arrays are replaced;
+- unknown keys are ignored with a warning;
+- a value of the wrong primitive type keeps the default and logs a warning.
+
+`agent/index.ts` uses this for `bypassSsl`. See `examples/agent-parameters.ts`.
 
 ### `AgentConfig`
 
@@ -443,7 +493,7 @@ createFileIoMonitorModule({
 });
 ```
 
-Recent events and counters are stored under `state.values.fileIoMonitor`.
+Recent events and counters are stored under `state.values.fileIoMonitor`. Path filters and the event limit are checked before any backtrace or data copy. Once `maxEvents` is reached, the monitor detaches all its hooks (status `stopped`). Java events are deduplicated per thread: when `read()` calls `read(byte[],int,int)` internally, only the outer call is recorded.
 
 ### `DetectionHooksConfig`
 
@@ -538,13 +588,15 @@ createAndroidRootBypassModule({
 });
 ```
 
-The lists supplied in `packages` and `binaries` replace the built-in lists; `properties` extends or overrides the built-in safe values.
+`android.os.Build.TAGS` is rewritten from `test-keys` to `release-keys` (and restored on teardown); the hot `String.contains`/`readLine` hooks run only with `hotJavaHooks: true`. Commands that run a root binary (`su`, `which su`, …) are pointed at a missing executable so `exec` fails as on a clean device; only exact probes (`sh`, `id`, `mount`, `getprop`, `getprop ro.build.tags`…) are rewritten to `replacementCommand`. The lists supplied in `packages` and `binaries` replace the built-in lists; `properties` extends or overrides the built-in safe values.
 
 ```ts
 interface AndroidRootBypassConfig {
   enabled?: boolean;
   delayMs?: number;
   javaHooks?: boolean;
+  /** Process-wide String.contains / BufferedReader.readLine hooks; default false (expensive). */
+  hotJavaHooks?: boolean;
   nativeHooks?: boolean;
   packages?: string[];
   binaries?: string[];
